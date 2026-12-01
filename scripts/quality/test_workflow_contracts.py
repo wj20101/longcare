@@ -54,6 +54,12 @@ class WorkflowContractsTest(unittest.TestCase):
         self.assertIn('cleanup_github_actions_storage.sh',
                       (ROOT / '.github/workflows/actions-runs-cleanup.yml').read_text())
 
+    def test_baseline_artifact_uses_the_generated_checkout(self):
+        workflow = (ROOT / '.github/workflows/baseline-profile.yml').read_text()
+        upload = workflow.index('name: baseline-profile-artifacts')
+        self.assertLess(workflow.index(':app:generateReleaseBaselineProfile'), upload)
+        self.assertLess(upload, workflow.index('uses: peter-evans/create-pull-request@'))
+
     def test_kvm_and_baseline_have_single_implementations(self):
         for filename in ('android-ci.yml', 'baseline-profile.yml'):
             text = (ROOT / '.github/workflows' / filename).read_text()
