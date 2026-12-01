@@ -38,7 +38,7 @@ JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SH
 | Persistence | Room | 2.8.5 |
 | Preferences | DataStore | [1.3.0](https://developer.android.com/jetpack/androidx/releases/datastore#1.3.0) |
 | Background | WorkManager | 2.12.0 |
-| Camera | CameraX | 1.6.2 |
+| Camera | CameraX | 1.7.0 |
 | Face detection | ML Kit Face Detection | 16.1.7 |
 | Network | Retrofit / OkHttp | 3.0.0 / [5.5.1](https://lysine.dev/okhttp/changelogs/changelog/#version-551) |
 | Network I/O | Okio | 3.18.2 |
