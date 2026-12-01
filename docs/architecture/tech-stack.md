@@ -50,7 +50,7 @@ JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SH
 | Object storage | Tencent COS Android | 5.9.52 |
 | Diagnostics | Tencent Bugly CrashReport | 4.1.9.7 |
 | Performance | Baseline Profile / Macrobenchmark | 1.5.0 / 1.5.0 |
-| JVM Tests | Robolectric | 4.17 |
+| JVM Tests | Robolectric | 4.18.1 |
 
 ## 本地 AAR 与兼容配置
 
