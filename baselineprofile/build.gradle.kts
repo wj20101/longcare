@@ -4,13 +4,18 @@ plugins {
 }
 
 val appCompileSdkVersion = rootProject.extra["appCompileSdkVersion"] as Int
+val appCompileSdkMinorVersion = rootProject.extra["appCompileSdkMinorVersion"] as Int
 val appTargetSdkVersion = rootProject.extra["appTargetSdkVersion"] as Int
 val appMinSdkVersion = rootProject.extra["appMinSdkVersion"] as Int
 val appJdkVersion = rootProject.extra["appJdkVersion"] as Int
 
 android {
     namespace = "com.ytone.longcare.baselineprofile"
-    compileSdk = appCompileSdkVersion
+    compileSdk {
+        version = release(appCompileSdkVersion) {
+            minorApiLevel = appCompileSdkMinorVersion
+        }
+    }
 
     kotlin {
         // 根据您的 constants.gradle.kts 文件，您使用的是 Java 21

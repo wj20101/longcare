@@ -6,7 +6,7 @@ inputs:
     default: "false"
   android-packages:
     description: Android SDK packages to install.
-    default: "platform-tools platforms;android-37.0"
+    default: "platform-tools platforms;android-37.1"
 runs:
   using: composite
   steps:

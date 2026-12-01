@@ -18,6 +18,7 @@ private val QLZ_SDK_AAR_FILE_NAME =
     "qlzsdk-1.3.0.5-protobufLiteRelease-ui.aar"
 
 val appCompileSdkVersion = rootProject.extra["appCompileSdkVersion"] as Int
+val appCompileSdkMinorVersion = rootProject.extra["appCompileSdkMinorVersion"] as Int
 val appTargetSdkVersion = rootProject.extra["appTargetSdkVersion"] as Int
 val appMinSdkVersion = rootProject.extra["appMinSdkVersion"] as Int
 val appJdkVersion = rootProject.extra["appJdkVersion"] as Int
@@ -62,7 +63,11 @@ fun String.asBuildConfigString(): String =
 
 android {
     namespace = "com.ytone.longcare"
-    compileSdk = appCompileSdkVersion
+    compileSdk {
+        version = release(appCompileSdkVersion) {
+            minorApiLevel = appCompileSdkMinorVersion
+        }
+    }
 
     defaultConfig {
         applicationId = "com.ytone.longcare"

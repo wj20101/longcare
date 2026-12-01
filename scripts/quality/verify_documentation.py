@@ -87,7 +87,7 @@ def check_versions(root: Path) -> list[str]:
     versions = dict(re.findall(r'^([\w]+)\s*=\s*"([^"]+)"', catalog, re.M))
     doc = (root / "docs/architecture/tech-stack.md").read_text()
     required = {
-        "compileSdk": f'| `compileSdk` | {values["appCompileSdkVersion"]} |',
+        "compileSdk": f'| `compileSdk` | {values["appCompileSdkVersion"]}.{values["appCompileSdkMinorVersion"]} |',
         "targetSdk": f'| `targetSdk` | {values["appTargetSdkVersion"]} |',
         "minSdk": f'| `minSdk` | {values["appMinSdkVersion"]} |',
         "JDK": f'| JDK / JVM toolchain | {values["appJdkVersion"]} |',
