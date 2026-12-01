@@ -87,7 +87,7 @@ class TencentCredentialCacheTest {
 
     @Test
     fun `session change rejects an in flight token and allows fresh credentials`() = runTest {
-        val session = UserSessionTracker().apply { observe(User(userId = 1)) }
+        val session = UserSessionTracker { 0L }.apply { observe(User(userId = 1)) }
         val cache = session.credentials
         val generation = requireNotNull(session.sessionGeneration.value)
         val started = CompletableDeferred<Unit>()

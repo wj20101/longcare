@@ -89,8 +89,8 @@ class LocationArchitectureRegressionTest {
             "feature/location/src/main/kotlin/com/ytone/longcare/features/location/manager/LocationTrackingManager.kt",
         )
 
-        assertTrue(manager.contains("SessionState.LoggedOut"))
-        assertTrue(manager.contains("locationReportingManager.setAccount(null)"))
+        assertTrue(manager.contains("snapshot.isResolved"))
+        assertTrue(manager.contains("locationReportingManager.setAccount(snapshot.accountSession)"))
     }
 
     @Test

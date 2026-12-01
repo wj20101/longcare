@@ -4,6 +4,7 @@ import com.ytone.longcare.common.utils.KLogger
 import com.ytone.longcare.domain.order.OrderRepository
 import com.ytone.longcare.features.location.core.LocationKeepAliveManager
 import com.ytone.longcare.features.location.reporting.LocationReportingManager
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.model.OrderKey
 import com.ytone.longcare.model.ServiceOrderStateModel
 import com.ytone.longcare.model.result.ApiResult
@@ -29,6 +30,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BusinessSessionCancellationTest {
+    private val login = UserAccountSession(1, 2, 3, 0L)
     private val repository = mockk<OrderRepository>()
     private val keepAlive = mockk<LocationKeepAliveManager>(relaxed = true)
     private var owner = ""
@@ -43,7 +45,7 @@ class BusinessSessionCancellationTest {
     fun `business end cancels service job synchronously before requesting Android stop`() = runTest {
         coEvery { repository.getOrderState(1) } returns active(1)
         val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true))
-        manager.setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         manager.startReporting(OrderKey(1))
         runCurrent()
         val session = requireNotNull(manager.sessionFor(owner, 1))
@@ -66,7 +68,7 @@ class BusinessSessionCancellationTest {
             withContext(NonCancellable) { response.await() }
         }
         val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true))
-        manager.setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         manager.startReporting(OrderKey(1))
         runCurrent()
         manager.stopReporting()
@@ -83,7 +85,7 @@ class BusinessSessionCancellationTest {
         coEvery { repository.getOrderState(1) } coAnswers { withContext(NonCancellable) { old.await() } }
         coEvery { repository.getOrderState(2) } returns active(2)
         val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true))
-        manager.setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         manager.startReporting(OrderKey(1))
         runCurrent()
         manager.startReporting(OrderKey(2))
@@ -100,7 +102,7 @@ class BusinessSessionCancellationTest {
     fun `restart of same order rejects a stale Service command by unique owner`() = runTest {
         coEvery { repository.getOrderState(1) } returns active(1)
         val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true))
-        manager.setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         manager.startReporting(OrderKey(1))
         runCurrent()
         val oldOwner = owner
@@ -123,7 +125,7 @@ class BusinessSessionCancellationTest {
         val old = CompletableDeferred<ApiResult<ServiceOrderStateModel>>()
         coEvery { repository.getOrderState(1) } coAnswers { old.await() }
         val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true))
-        manager.setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         manager.monitorOrder(1)
         runCurrent()
         manager.onOrderStarted(1)

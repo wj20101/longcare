@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -25,7 +26,11 @@ class LocationSessionLifecycleObserver @Inject constructor(
     fun start() {
         if (!started.compareAndSet(false, true)) return
         applicationScope.launch {
-            userSessionRepository.sessionState.collect(locationTrackingManager::onSessionStateChanged)
+            userSessionRepository.sessionSnapshot
+                .distinctUntilChanged { previous, next ->
+                    previous.isResolved == next.isResolved && previous.accountSession === next.accountSession
+                }
+                .collect(locationTrackingManager::onSessionStateChanged)
         }
     }
 }

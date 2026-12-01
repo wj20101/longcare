@@ -20,13 +20,12 @@ import com.ytone.longcare.feature.location.R
 import com.ytone.longcare.common.utils.logI
 import com.ytone.longcare.domain.location.LocationRepository
 import com.ytone.longcare.domain.location.LocationRecoveryStore
-import com.ytone.longcare.domain.location.LocationAccount
+import com.ytone.longcare.domain.location.locationAccount
 import com.ytone.longcare.domain.location.LocationRuntimeReadiness
 import com.ytone.longcare.domain.location.LocationAcquisition
 import com.ytone.longcare.domain.location.LocationFailure
 import com.ytone.longcare.domain.location.ServiceOrderLocationQuality
 import com.ytone.longcare.domain.repository.UserSessionRepository
-import com.ytone.longcare.domain.repository.SessionState
 import com.ytone.longcare.common.utils.PrivacyConsentManager
 import com.ytone.longcare.features.location.reporting.LocationReportingStatus
 import com.ytone.longcare.features.location.tracker.LocationEventTracker
@@ -133,13 +132,21 @@ open class LocationTrackingService : Service() {
         }
         recoveryJob = serviceScope.launch {
             try {
+                val snapshots = userSessionRepository.sessionSnapshot
+                // A stray sticky start with no record can exit while credentials are still loading.
+                // A nonempty record must be read under the resolved login before it can be adopted.
+                if (!snapshots.value.isResolved && recoveryStore.read() == null) {
+                    currentCoroutineContext().ensureActive()
+                    stopUnclaimedService()
+                    return@launch
+                }
+                val login = snapshots.first { it.isResolved }.accountSession
                 val record = recoveryStore.read()
                 currentCoroutineContext().ensureActive()
                 if (record == null) { stopUnclaimedService(); return@launch }
-                val user = userSessionRepository.sessionState.first { it !is SessionState.Unknown }.user
-                currentCoroutineContext().ensureActive()
-                val identity = user?.let { LocationAccount(it.companyId, it.accountId, it.userId) }
-                if (identity != record.account) {
+                val latest = snapshots.value
+                if (!latest.isResolved || latest.accountSession !== login) { stopUnclaimedService(); return@launch }
+                if (login == null || login.locationAccount() != record.account) {
                     recoveryStore.clear(record.sessionId)
                     stopUnclaimedService()
                     return@launch
@@ -150,11 +157,10 @@ open class LocationTrackingService : Service() {
                 }
                 if (!runtimeReadiness.hasLocationPermission()) { stopUnclaimedService(); return@launch }
                 // Authorization may change while reading storage. Never restore a captured old account.
-                val currentUser = userSessionRepository.sessionState.value.user
-                if (currentUser == null || LocationAccount(currentUser.companyId, currentUser.accountId, currentUser.userId) != identity) {
+                if (snapshots.value.accountSession !== login) {
                     stopUnclaimedService(); return@launch
                 }
-                val restored = reportingManager.restore(record, requireNotNull(identity))
+                val restored = reportingManager.restore(record, login)
                 if (restored == null) { stopUnclaimedService(); return@launch }
                 val (session, generation) = restored
                 startKeepAlive(session.owner, session.orderId, generation)
@@ -258,7 +264,7 @@ open class LocationTrackingService : Service() {
                         extras = mapOf("orderId" to orderId, "sessionId" to owner, "stage" to stage,
                             "reason" to if (session.canUpload()) "order_ready" else "order_not_ready",
                             "waitMs" to (locationClock.elapsedRealtime() - waitStarted).coerceAtLeast(0L)),
-                        reportToServer = true, userId = session.account.userId.toString(),
+                        reportToServer = true, userId = session.login.userId.toString(),
                     )
                     reportAuthorizationWait("authorization_wait")
                     try { session.awaitReady() }
@@ -266,10 +272,10 @@ open class LocationTrackingService : Service() {
                 }
                 if (currentGeneration != serviceGeneration) return@launch
                 // The session owns its authorized account; a delayed login observer cannot rebind it.
-                if (userSessionRepository.sessionState.value !is SessionState.Unknown)
-                    check(currentAccount() == session.account) { "location_account_changed" }
+                val snapshot = userSessionRepository.sessionSnapshot.value
+                check(!snapshot.isResolved || snapshot.accountSession === session.login) { "location_account_changed" }
                 val diagnostics = LocationReportingDiagnostics(
-                    orderId, owner, session.account.userId.toString(), locationClock::elapsedRealtime,
+                    orderId, owner, session.login.userId.toString(), locationClock::elapsedRealtime,
                     runtimeSnapshot = {
                         val snapshot = continuousAmapLocationManager.diagnosticSnapshot()
                         // Keep CPU evidence inside the existing bounded runtime scalar.
@@ -297,17 +303,18 @@ open class LocationTrackingService : Service() {
                             uploadLocation = { location ->
                                 currentCoroutineContext().ensureActive()
                                 if (!runtimeReadiness.hasLocationPermission() || !runtimeReadiness.isLocationServiceEnabled() ||
-                                    !privacyConsentManager.isPrivacyConsented || currentAccount() != session.account) {
+                                    !privacyConsentManager.isPrivacyConsented || userSessionRepository.sessionSnapshot.value.accountSession !== session.login) {
                                     throw CancellationException("Location authorization changed")
                                 }
                                 locationRepository.addPosition(
                                     orderId = orderId,
                                     latitude = location.latitude,
                                     longitude = location.longitude,
+                                    login = session.login,
                                 )
                             },
                             onUploadResult = { result ->
-                                if (session.canUpload() && currentAccount() == session.account) {
+                                if (session.canUpload() && userSessionRepository.sessionSnapshot.value.accountSession === session.login) {
                                     val healthy = result is com.ytone.longcare.model.result.ApiResult.Success
                                     reportingManager.updateStatus(owner, if (healthy) LocationReportingStatus.ACTIVE else LocationReportingStatus.NETWORK_ERROR)
                                     updateNotification(if (healthy) R.string.location_tracking_notification_content else R.string.location_tracking_network_wait)
@@ -347,10 +354,6 @@ open class LocationTrackingService : Service() {
         job.start()
     }
 
-    private fun currentAccount(): LocationAccount? = userSessionRepository.sessionState.value.user?.let {
-        LocationAccount(it.companyId, it.accountId, it.userId)
-    }
-
     /** Temporary gates pause the SDK; terminal authorization loss stops the actual foreground service. */
     private suspend fun updateSampling(
         owner: String,
@@ -371,8 +374,9 @@ open class LocationTrackingService : Service() {
             stopKeepAlive(stopService = true)
             throw CancellationException("Location permission revoked")
         }
-        val unknown = userSessionRepository.sessionState.value is SessionState.Unknown
-        check(unknown || currentAccount() == session.account) { "location_account_changed" }
+        val snapshot = userSessionRepository.sessionSnapshot.value
+        val unknown = !snapshot.isResolved
+        check(unknown || snapshot.accountSession === session.login) { "location_account_changed" }
         val locationEnabled = runtimeReadiness.isLocationServiceEnabled()
         val ready = !unknown && session.canUpload() && locationEnabled
         updateSamplingWakeLock(ready)
@@ -443,7 +447,7 @@ open class LocationTrackingService : Service() {
             val wasEnabled = samplingEnabled.value.enabled
             val ready = updateSampling(owner, session, samplingEnabled, diagnostics)
             diagnostics.onHealthTick(when {
-                userSessionRepository.sessionState.value is SessionState.Unknown -> "account_pending"
+                !userSessionRepository.sessionSnapshot.value.isResolved -> "account_pending"
                 !session.canUpload() -> "session_paused"
                 !samplingEnabled.value.enabled -> "location_disabled"
                 else -> null

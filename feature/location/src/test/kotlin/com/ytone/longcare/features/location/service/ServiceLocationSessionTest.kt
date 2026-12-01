@@ -3,7 +3,7 @@ package com.ytone.longcare.features.location.service
 import android.os.SystemClock
 import com.ytone.longcare.common.utils.KLogger
 import com.ytone.longcare.common.diagnostics.DiagnosticEventTracker
-import com.ytone.longcare.domain.location.LocationAccount
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.features.location.reporting.LocationClock
 import com.ytone.longcare.features.location.reporting.LocationReportingSession
 import com.ytone.longcare.features.location.reporting.LocationSampleEvaluator
@@ -50,7 +50,7 @@ class ServiceLocationSessionTest {
     private val uploadDiagnostics = mutableListOf<UploadDiagnostic>()
     private val uploadErrors = mutableListOf<UploadErrorDiagnostic>()
     private val healthDiagnostics = mutableListOf<UploadDiagnostic>()
-    private val account = LocationAccount(1, 2, 3)
+    private val account = UserAccountSession(1, 2, 3, 0L)
     @Before
     fun setup() {
         KLogger.updateConfig { enabled = false }

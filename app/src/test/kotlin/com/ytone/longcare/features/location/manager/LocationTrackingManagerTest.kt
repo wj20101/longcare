@@ -5,13 +5,13 @@ import com.ytone.longcare.domain.location.LocationAccount
 import com.ytone.longcare.domain.location.LocationRecoveryRecord
 import com.ytone.longcare.domain.location.LocationRecoveryStore
 import com.ytone.longcare.domain.order.OrderRepository
-import com.ytone.longcare.domain.repository.SessionState
+import com.ytone.longcare.model.UserSessionSnapshot
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.features.location.core.LocationKeepAliveManager
 import com.ytone.longcare.features.location.reporting.LocationReportingManager
 import com.ytone.longcare.features.location.reporting.LocationReportingStatus
 import com.ytone.longcare.model.OrderKey
 import com.ytone.longcare.model.ServiceOrderStateModel
-import com.ytone.longcare.model.User
 import com.ytone.longcare.model.result.ApiResult
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -72,7 +72,7 @@ class LocationTrackingManagerTest {
         runCurrent()
         assertTrue(owner.isCaptured)
 
-        manager.onSessionStateChanged(SessionState.LoggedOut)
+        manager.onSessionStateChanged(UserSessionSnapshot(2L, null))
         manager.startTracking(OrderKey(200L))
         runCurrent()
 
@@ -88,7 +88,7 @@ class LocationTrackingManagerTest {
     fun `unknown session pauses new starts until identity is available again`() = runTest {
         val manager = createManager(backgroundScope)
         manager.onSessionStateChanged(loggedIn(accountId = 2))
-        manager.onSessionStateChanged(SessionState.Unknown)
+        manager.onSessionStateChanged(UserSessionSnapshot.Unresolved)
 
         manager.startTracking(OrderKey(100L))
         runCurrent()
@@ -107,7 +107,7 @@ class LocationTrackingManagerTest {
         val owners = mutableListOf<String>()
         every { keepAlive.acquireOrderTracking(capture(owners), any()) } returns true
         val saved = mutableListOf<LocationRecoveryRecord>()
-        coEvery { recoveryStore.save(capture(saved)) } returns Unit
+        coEvery { recoveryStore.save(capture(saved), any()) } returns Unit
         val manager = createManager(backgroundScope)
         manager.onSessionStateChanged(loggedIn(accountId = 2))
         manager.startTracking(OrderKey(100L))
@@ -154,7 +154,7 @@ class LocationTrackingManagerTest {
             assertTrue(startEntered.await(2, TimeUnit.SECONDS))
             val logout = executor.submit {
                 logoutEntered.countDown()
-                manager.onSessionStateChanged(SessionState.LoggedOut)
+                manager.onSessionStateChanged(UserSessionSnapshot(2L, null))
             }
             assertTrue(logoutEntered.await(2, TimeUnit.SECONDS))
             allowStartToFinish.countDown()
@@ -177,7 +177,8 @@ class LocationTrackingManagerTest {
         LocationReportingManager(keepAlive, repository, scope, recoveryStore),
     )
 
-    private fun loggedIn(accountId: Int) = SessionState.LoggedIn(
-        User(companyId = 1, accountId = accountId, userId = accountId),
-    )
+    private val logins = mutableMapOf<Int, UserAccountSession>()
+    private fun loggedIn(accountId: Int) = UserSessionSnapshot(1L, null, logins.getOrPut(accountId) {
+        UserAccountSession(1, accountId, accountId, 0L)
+    })
 }

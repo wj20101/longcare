@@ -20,6 +20,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -31,13 +34,43 @@ class DefaultUserSessionRepositoryTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
+    @Test fun `account session survives token refresh and changes on login logout or account replacement`() = runTest {
+        var elapsed = 100L
+        val tracker = UserSessionTracker { elapsed }
+        val repository = DefaultUserSessionRepository(FailingReadDataStore(0), backgroundScope, tracker)
+        val a = User(companyId = 1, accountId = 2, userId = 3, token = "original")
+        fun scope() = repository.sessionSnapshot.value.accountSession
+        repository.login(a)
+        val first = requireNotNull(scope())
+        assertEquals(100L, first.startedAtElapsedRealtime)
+
+        elapsed = 600L
+        val refreshed = a.copy(token = "refreshed")
+        repository.updateUser(refreshed)
+        assertSame(first, scope())
+        repository.login(refreshed)
+        val second = requireNotNull(scope())
+        assertNotSame(first, second)
+        assertEquals(600L, second.startedAtElapsedRealtime)
+
+        val b = refreshed.copy(companyId = 4)
+        repository.updateUser(b)
+        val third = requireNotNull(scope())
+        assertNotSame(second, third)
+        assertTrue(third.belongsTo(b))
+        repository.logout()
+        assertNull(scope())
+        repository.login(b)
+        assertNotSame(third, scope())
+    }
+
     @Test
     fun `login and logout complete only after durable session update`() = runTest {
         val dataStore =
             PreferenceDataStoreFactory.create(scope = backgroundScope) {
                 temporaryFolder.root.resolve("session.preferences_pb")
             }
-        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker())
+        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker { 0L })
         val user = User(userId = 7, token = "token")
 
         repository.login(user)
@@ -61,7 +94,7 @@ class DefaultUserSessionRepositoryTest {
             temporaryFolder.root.resolve("restored.preferences_pb")
         }
         dataStore.edit { it[byteArrayPreferencesKey("app_user")] = User(userId = 123).encode() }
-        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker())
+        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker { 0L })
         repository.sessionState.first { it is SessionState.LoggedIn }
         assertEquals("123", CrashReportGateway.userId)
         repository.login(User(userId = 456))
@@ -75,7 +108,7 @@ class DefaultUserSessionRepositoryTest {
     @Test
     fun `login recovers after a transient read failure and subsequent mutations complete`() = runTest {
         val dataStore = FailingReadDataStore(failuresRemaining = 1)
-        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker())
+        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker { 0L })
         repository.sessionState.first { it == SessionState.LoggedOut }
         val user = User(userId = 123)
 
@@ -94,7 +127,7 @@ class DefaultUserSessionRepositoryTest {
     @Test
     fun `persistent read failure bounds publication wait and releases mutation mutex`() = runTest {
         val dataStore = FailingReadDataStore(failuresRemaining = Int.MAX_VALUE)
-        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker())
+        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker { 0L })
         testScheduler.runCurrent()
         assertEquals(SessionState.Unknown, repository.sessionState.value)
 
@@ -121,7 +154,7 @@ class DefaultUserSessionRepositoryTest {
     @Test
     fun `cancelling a publication wait releases the mutex without stopping read recovery`() = runTest {
         val dataStore = FailingReadDataStore(failuresRemaining = Int.MAX_VALUE)
-        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker())
+        val repository = DefaultUserSessionRepository(dataStore, backgroundScope, UserSessionTracker { 0L })
         val login = async { repository.login(User(userId = 123)) }
         dataStore.persisted.first { it[byteArrayPreferencesKey("app_user")] != null }
         login.cancelAndJoin()
@@ -143,7 +176,7 @@ class DefaultUserSessionRepositoryTest {
                 return transform(persisted.value).also { persisted.value = it }
             }
         }
-        val session = UserSessionTracker()
+        val session = UserSessionTracker { 0L }
         val repository = DefaultUserSessionRepository(dataStore, backgroundScope, session)
         val user = User(userId = 7, token = "token")
         repository.login(user)
@@ -172,7 +205,7 @@ class DefaultUserSessionRepositoryTest {
     @Test
     fun `logged in publication already has a usable face session`() = runTest {
         val store = FailingReadDataStore(0)
-        val faceSession = UserSessionTracker()
+        val faceSession = UserSessionTracker { 0L }
         val repository = DefaultUserSessionRepository(store, backgroundScope, faceSession)
         repository.sessionState.first { it == SessionState.LoggedOut }
         val observer = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
@@ -189,7 +222,7 @@ class DefaultUserSessionRepositoryTest {
 
     @Test
     fun `matching observation may prepare face session but authentication stays closed until mutation finishes`() {
-        val tracker = UserSessionTracker()
+        val tracker = UserSessionTracker { 0L }
         val user = User(userId = 1)
         tracker.observe(user)
         val old = tracker.sessionSnapshot.value.generation
@@ -205,7 +238,7 @@ class DefaultUserSessionRepositoryTest {
     @Test
     fun `conditional logout cannot clear a relogin with the same user and token`() = runTest {
         val store = FailingReadDataStore(0)
-        val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker())
+        val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker { 0L })
         val user = User(companyId = 1, accountId = 2, userId = 3, token = "same-test-token")
         repository.login(user)
         val oldGeneration = repository.sessionSnapshot.value.generation
@@ -231,7 +264,7 @@ class DefaultUserSessionRepositoryTest {
                 return transform(values.value).also { values.value = it }
             }
         }
-        val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker())
+        val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker { 0L })
         repository.login(User(userId = 1))
         val oldGeneration = repository.sessionSnapshot.value.generation
         gate = kotlinx.coroutines.CompletableDeferred()
@@ -248,13 +281,51 @@ class DefaultUserSessionRepositoryTest {
     @Test
     fun `conditional logout checks durable identity instead of clearing unpublished newer credentials`() = runTest {
         val store = FailingReadDataStore(0)
-        val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker())
+        val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker { 0L })
         repository.login(User(userId = 1))
         val generation = repository.sessionSnapshot.value.generation
         // Simulate a durable change whose flow publication has not run yet.
         store.edit { it[APP_USER_KEY] = User(userId = 2).encode() }
         assertEquals(null, repository.logoutIfCurrent(generation))
         assertEquals(2, User.ADAPTER.decode(requireNotNull(store.persisted.value[APP_USER_KEY])).userId)
+        assertTrue(repository.sessionSnapshot.value.user?.userId != 1)
+        repository.sessionSnapshot.first { it.user?.userId == 2 }
+    }
+
+    @Test
+    fun `committed account switch with delayed publication keeps old credentials and order closed`() = runTest {
+        val published = MutableStateFlow(emptyPreferences())
+        var durable = published.value
+        var publishWrites = true
+        val store = object : DataStore<Preferences> {
+            override val data = published
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                durable = transform(durable)
+                if (publishWrites) published.value = durable
+                return durable
+            }
+        }
+        val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker { 0L })
+        val first = User(userId = 1)
+        val second = User(userId = 2)
+        repository.login(first)
+        val oldLogin = requireNotNull(repository.sessionSnapshot.value.accountSession)
+        publishWrites = false
+        try {
+            repository.login(second)
+            fail("Missing publication must be reported")
+        } catch (_: IOException) {
+            assertEquals(second, User.ADAPTER.decode(requireNotNull(durable[APP_USER_KEY])))
+            val pending = repository.sessionSnapshot.value
+            assertNull(pending.user)
+            assertNull(pending.accountSession)
+            assertTrue(!pending.isResolved)
+        }
+        published.value = durable
+        val restored = repository.sessionSnapshot.first { it.user == second }
+        assertTrue(restored.isResolved)
+        assertNotSame(oldLogin, restored.accountSession)
+        assertTrue(requireNotNull(restored.accountSession).belongsTo(second))
     }
 
     @Test
@@ -266,7 +337,7 @@ class DefaultUserSessionRepositoryTest {
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
                 transform(values.value).also { values.value = it }
         }
-        val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker())
+        val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker { 0L })
         repository.login(User(userId = 1))
         val generation = repository.sessionSnapshot.value.generation
         suppressPublication = true

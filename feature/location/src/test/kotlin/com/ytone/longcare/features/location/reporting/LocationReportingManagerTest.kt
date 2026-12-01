@@ -3,6 +3,7 @@ package com.ytone.longcare.features.location.reporting
 import com.ytone.longcare.common.utils.KLogger
 import com.ytone.longcare.domain.order.OrderRepository
 import com.ytone.longcare.features.location.core.LocationKeepAliveManager
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.model.OrderKey
 import com.ytone.longcare.model.ServiceOrderStateModel
 import com.ytone.longcare.model.result.ApiResult
@@ -34,7 +35,7 @@ class LocationReportingManagerTest {
     @Test
     fun `foreground prepares before query and upload waits for in progress state`() = runTest {
         coEvery { repository.getOrderState(1) } returns state(1)
-        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3)) }
+        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(UserAccountSession(1, 2, 3, 0L)) }
         manager.startReporting(OrderKey(1))
         verify(exactly = 1) { keepAlive.acquireOrderTracking(any(), 1) }
         runCurrent()
@@ -44,7 +45,7 @@ class LocationReportingManagerTest {
 
     @Test
     fun `non service states stop prepared foreground tracking`() = runTest {
-        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3)) }
+        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(UserAccountSession(1, 2, 3, 0L)) }
         for (state in listOf(-1, 0, 2, 3)) {
             coEvery { repository.getOrderState(1) } returns state(state)
             manager.startReporting(OrderKey(1))
@@ -62,7 +63,7 @@ class LocationReportingManagerTest {
             ApiResult.Exception(IllegalStateException("offline")),
             state(1),
         )
-        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3)) }
+        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(UserAccountSession(1, 2, 3, 0L)) }
         manager.startReporting(OrderKey(1))
         runCurrent()
         advanceTimeBy(150_000)
@@ -77,7 +78,7 @@ class LocationReportingManagerTest {
         coEvery { repository.getOrderState(1) } returnsMany listOf(
             state(1), ApiResult.Exception(IllegalStateException("offline")), state(1),
         )
-        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3)) }
+        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(UserAccountSession(1, 2, 3, 0L)) }
         manager.startReporting(OrderKey(1))
         runCurrent()
         advanceTimeBy(30_000)
@@ -92,7 +93,7 @@ class LocationReportingManagerTest {
     @Test
     fun `monitoring is shared and remote completion stops without screen confirmation`() = runTest {
         coEvery { repository.getOrderState(1) } returnsMany listOf(state(1), state(2))
-        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3)) }
+        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(UserAccountSession(1, 2, 3, 0L)) }
         manager.monitorOrder(1)
         manager.startReporting(OrderKey(1))
         manager.monitorOrder(1)
@@ -109,7 +110,7 @@ class LocationReportingManagerTest {
         coEvery { repository.getOrderState(any()) } returns state(1)
         var owner = ""
         every { keepAlive.acquireOrderTracking(any(), any()) } answers { owner = firstArg(); true }
-        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3)) }
+        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(UserAccountSession(1, 2, 3, 0L)) }
         manager.monitorOrder(1)
         runCurrent()
         verify(exactly = 0) { keepAlive.acquireOrderTracking(any(), any()) }
@@ -123,7 +124,7 @@ class LocationReportingManagerTest {
 
     @Test
     fun `invalid ids never query state or start location`() = runTest {
-        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3)) }
+        val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true)).apply { setAccount(UserAccountSession(1, 2, 3, 0L)) }
         manager.startReporting(OrderKey(0))
         manager.monitorOrder(-1)
         runCurrent()
@@ -138,7 +139,7 @@ class LocationReportingManagerTest {
     fun `formal start success allows immediate tracking even during state query outage`() = runTest {
         coEvery { repository.getOrderState(1) } returns ApiResult.Exception(IllegalStateException("offline"))
         val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true))
-        manager.setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3))
+        manager.setAccount(UserAccountSession(1, 2, 3, 0L))
         manager.onOrderStarted(1)
         verify(exactly = 0) { keepAlive.acquireOrderTracking(any(), any()) }
         manager.startReporting(OrderKey(1))
@@ -155,7 +156,7 @@ class LocationReportingManagerTest {
         coEvery { repository.getOrderState(1) } returns state(1)
         val firstProcessScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         val firstProcess = LocationReportingManager(keepAlive, repository, firstProcessScope, mockk(relaxed = true))
-        firstProcess.setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3))
+        firstProcess.setAccount(UserAccountSession(1, 2, 3, 0L))
         firstProcess.startReporting(OrderKey(1))
         runCurrent()
         // Simulate losing the process scope without stopReporting/onDestroy cleanup.
@@ -163,7 +164,7 @@ class LocationReportingManagerTest {
 
         val nextKeepAlive = mockk<LocationKeepAliveManager>(relaxed = true)
         val nextProcess = LocationReportingManager(nextKeepAlive, repository, backgroundScope, mockk(relaxed = true))
-        nextProcess.setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3))
+        nextProcess.setAccount(UserAccountSession(1, 2, 3, 0L))
         runCurrent()
         verify(exactly = 0) { nextKeepAlive.acquireOrderTracking(any(), any()) }
         nextProcess.startReporting(OrderKey(1))
@@ -177,7 +178,7 @@ class LocationReportingManagerTest {
     fun `recreated process never restores an already completed order`() = runTest {
         coEvery { repository.getOrderState(1) } returns state(2)
         val manager = LocationReportingManager(keepAlive, repository, backgroundScope, mockk(relaxed = true))
-        manager.setAccount(com.ytone.longcare.domain.location.LocationAccount(1, 2, 3))
+        manager.setAccount(UserAccountSession(1, 2, 3, 0L))
         manager.startReporting(OrderKey(1))
         runCurrent()
         verify(exactly = 1) { keepAlive.acquireOrderTracking(any(), any()) }

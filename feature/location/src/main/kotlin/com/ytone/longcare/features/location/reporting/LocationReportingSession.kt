@@ -1,6 +1,6 @@
 package com.ytone.longcare.features.location.reporting
 
-import com.ytone.longcare.domain.location.LocationAccount
+import com.ytone.longcare.model.UserAccountSession
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,7 +13,7 @@ internal data class LocationReportingAuthorization(val enabled: Boolean, val ver
 internal class LocationReportingSession(
     val orderId: Long,
     val owner: String,
-    val account: LocationAccount,
+    val login: UserAccountSession,
 ) {
     private val lock = Any()
     private var valid = true

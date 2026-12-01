@@ -12,6 +12,7 @@ import com.ytone.longcare.model.LoginPhoneParamModel
 import com.ytone.longcare.model.EndOrderParamModel
 import com.ytone.longcare.model.OrderInfoParamModel
 import com.ytone.longcare.model.AddPositionParamModel
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.model.UserOrderParamModel
 import com.ytone.longcare.model.UploadTokenParamModel
 import com.ytone.longcare.model.SaveFileParamModel
@@ -53,6 +54,7 @@ import retrofit2.http.GET
 import retrofit2.http.Headers
 import retrofit2.http.POST
 import retrofit2.http.Query
+import retrofit2.http.Tag
 
 interface LongCareApiService {
 
@@ -149,7 +151,7 @@ interface LongCareApiService {
      * 添加定位
      */
     @POST("/V1/Service/AddPostion")
-    suspend fun addPosition(@Body param: AddPositionParamModel): ApiResult<Unit>
+    suspend fun addPosition(@Body param: AddPositionParamModel, @Tag login: UserAccountSession): ApiResult<Unit>
 
     /**
      * 获取本月服务统计信息

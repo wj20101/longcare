@@ -22,6 +22,8 @@ import com.ytone.longcare.domain.location.*
 import com.ytone.longcare.domain.order.OrderRepository
 import com.ytone.longcare.domain.repository.SessionState
 import com.ytone.longcare.domain.repository.UserSessionRepository
+import com.ytone.longcare.model.UserAccountSession
+import com.ytone.longcare.model.UserSessionSnapshot
 import com.ytone.longcare.features.location.core.LocationForegroundServiceController
 import com.ytone.longcare.features.location.core.AndroidLocationRuntimeReadiness
 import com.ytone.longcare.features.location.core.LocationKeepAliveManager
@@ -67,7 +69,9 @@ class BackgroundLocationProbeService : LocationTrackingService() {
     private val probeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs by lazy { getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE) }
     private val identity = LocationAccount(901, 902, 903)
-    private lateinit var sessionState: MutableStateFlow<SessionState>
+    private val sessionState = MutableStateFlow<SessionState>(SessionState.Unknown)
+    private val probeSnapshot = MutableStateFlow(UserSessionSnapshot.Unresolved)
+    private var knownProbeSession: UserAccountSession? = null
     private lateinit var trackingManager: LocationTrackingManager
     private var traceClientId: Int? = null
     private val traceFile by lazy { File(filesDir, "background-location-probe.jsonl") }
@@ -85,7 +89,8 @@ class BackgroundLocationProbeService : LocationTrackingService() {
             override suspend fun read(): LocationRecoveryRecord? = prefs.getString("session", null)?.let {
                 LocationRecoveryRecord(probeAccount(), activeOrderId, it)
             }
-            override suspend fun save(record: LocationRecoveryRecord) {
+            override suspend fun save(record: LocationRecoveryRecord, login: UserAccountSession) {
+                if (probeSnapshot.value.accountSession !== login) return
                 prefs.edit().putString("session", record.sessionId).putLong("orderId", record.orderId)
                     .putInt("userId", record.account.userId).commit()
                 trace("recovery_save", "orderId" to record.orderId)
@@ -98,11 +103,11 @@ class BackgroundLocationProbeService : LocationTrackingService() {
             }
         }
         recoveryStore = recordStore
-        sessionState = MutableStateFlow(loggedIn(probeAccount()))
+        publishSession(loggedIn(probeAccount()))
         userSessionRepository = object : UserSessionRepository {
             override val sessionState = this@BackgroundLocationProbeService.sessionState
             // This UI/probe fake never authenticates real network requests.
-            override val sessionSnapshot = kotlinx.coroutines.flow.MutableStateFlow(com.ytone.longcare.model.UserSessionSnapshot(0L, null))
+            override val sessionSnapshot = probeSnapshot
             override suspend fun logoutIfCurrent(generation: Long): Long? = null
             override suspend fun login(user: User) = error("probe does not change account")
             override suspend fun updateUser(user: User) = error("probe does not change account")
@@ -136,7 +141,8 @@ class BackgroundLocationProbeService : LocationTrackingService() {
         trackingManager = LocationTrackingManager(reportingManager)
         LocationSessionLifecycleObserver(probeScope, userSessionRepository, trackingManager).start()
         locationRepository = object : LocationRepository {
-            override suspend fun addPosition(orderId: Long, latitude: Double, longitude: Double): ApiResult<Unit> {
+            override suspend fun addPosition(orderId: Long, latitude: Double, longitude: Double, login: UserAccountSession): ApiResult<Unit> {
+                check(probeSnapshot.value.accountSession === login)
                 check(orderId == ORDER_ID || orderId == SECOND_ORDER_ID)
                 val request = prefs.getInt("httpRequests", 0) + 1
                 prefs.edit().putInt("httpRequests", request).commit()
@@ -185,14 +191,14 @@ class BackgroundLocationProbeService : LocationTrackingService() {
         continuousAmapLocationManager = ContinuousAmapLocationManager(factory, object : AmapApiKeyProvider {
             override suspend fun getAmapApiKey() = if (prefs.getBoolean("realSource", false))
                 dependencies.amapApiKeyProvider().getAmapApiKey() else "isolated-probe"
-        }, AndroidLocationRuntimeReadiness(this))
+        }, AndroidLocationRuntimeReadiness(this), userSessionRepository)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == START_PROBE) {
             applyControls(intent)
-            sessionState.value = loggedIn(probeAccount())
-            trackingManager.onSessionStateChanged(sessionState.value)
+            publishSession(loggedIn(probeAccount()))
+            trackingManager.onSessionStateChanged(probeSnapshot.value)
             prefs.edit().putBoolean("orderEnded", false).commit()
             reportingManager.onOrderStarted(activeOrderId)
             reportingManager.startReporting(OrderKey(activeOrderId))
@@ -241,7 +247,7 @@ class BackgroundLocationProbeService : LocationTrackingService() {
         edit.commit()
         intent.getStringExtra("auth")?.let { command ->
             trace("gate", "name" to "auth", "value" to command, "simulated" to true)
-            sessionState.value = when (command) {
+            val state = when (command) {
                 "unknown" -> SessionState.Unknown
                 "ready" -> loggedIn(probeAccount())
                 "logout" -> SessionState.LoggedOut
@@ -252,6 +258,7 @@ class BackgroundLocationProbeService : LocationTrackingService() {
                 }
                 else -> error("unknown probe auth control")
             }
+            publishSession(state)
         }
         when (intent.getStringExtra("order")) {
             "end" -> {
@@ -287,6 +294,17 @@ class BackgroundLocationProbeService : LocationTrackingService() {
     }
 
     private fun probeAccount() = identity.copy(userId = prefs.getInt("userId", identity.userId))
+    private fun publishSession(state: SessionState) {
+        val old = probeSnapshot.value
+        val session = state.user?.let { user ->
+            knownProbeSession?.takeIf { it.belongsTo(user) }
+                ?: UserAccountSession(user.companyId, user.accountId, user.userId, SystemClock.elapsedRealtime())
+        }
+        if (state !== SessionState.Unknown) knownProbeSession = session
+        probeSnapshot.value = if (state === SessionState.Unknown) UserSessionSnapshot.Unresolved
+            else UserSessionSnapshot(old.generation + 1, null, session)
+        sessionState.value = state
+    }
     private fun loggedIn(account: LocationAccount) = SessionState.LoggedIn(
         User(companyId = account.companyId, accountId = account.accountId, userId = account.userId),
     )

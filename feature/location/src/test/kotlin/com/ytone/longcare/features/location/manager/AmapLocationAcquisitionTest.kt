@@ -4,6 +4,7 @@ import android.net.ConnectivityManager
 import android.os.SystemClock
 import com.amap.api.location.*
 import com.ytone.longcare.domain.location.*
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.features.location.tracker.LocationEventTracker
 import com.ytone.longcare.features.location.core.AndroidLocationRuntimeReadiness
 import com.ytone.longcare.features.location.reporting.LocationClock
@@ -30,6 +31,8 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AmapLocationAcquisitionTest {
     private val dispatcher = StandardTestDispatcher()
+    private var account: UserAccountSession? = UserAccountSession(1, 2, 3, 0L)
+    private val loginFloor get() = requireNotNull(account).firstSourceElapsedRealtime
     // Fixtures include two-second-old valid fixes; those fixes must exist after this boot.
     private val initialElapsedRealtime = 100_000L
     private val listeners = mutableListOf<AMapLocationListener>()
@@ -64,17 +67,140 @@ class AmapLocationAcquisitionTest {
         val key = mockk<AmapApiKeyProvider>()
         coEvery { key.getAmapApiKey() } returns "test-key"
         factory = mockk<AmapLocationClientFactory> { every { create(any()) } returns SdkAmapClientHandle(client) }
-        manager = ContinuousAmapLocationManager(factory, key, runtimeReadiness)
+        manager = ContinuousAmapLocationManager(factory, key, runtimeReadiness) { account }
         singleSource = SingleAmapLocationSource(factory, key)
     }
 
     @After fun cleanup() { Dispatchers.resetMain(); unmockkAll() }
 
+    @Test fun `new account waits for its own source even before old order cleanup`() = runTest(dispatcher) {
+        useSharedProvider(backgroundScope)
+        val collector = backgroundScope.launch { manager.startContinuousLocation("order-A").collect() }
+        runCurrent()
+        val oldSource = SystemClock.elapsedRealtime()
+        listeners.single().onLocationChanged(freshSample(oldSource))
+        runCurrent()
+        advanceTimeBy(500)
+        account = UserAccountSession(1, 2, 4, SystemClock.elapsedRealtime())
+        assertNull(manager.latestEvent())
+        val action = async { manager.acquireServiceOrderLocation() }
+        runCurrent()
+        assertFalse("A's warm location must not complete B's action", action.isCompleted)
+        collector.cancelAndJoin()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(2, listeners.size)
+        // The replacement SDK request can replay A's original source with a fresh receipt time.
+        listeners.last().onLocationChanged(freshSample(oldSource))
+        runCurrent()
+        assertFalse("A callback from the new client still needs a current-session source", action.isCompleted)
+        assertFalse(manager.latestEvent() is LocationAcquisition.Success)
+        assertNull((manager.latestEvent() as? LocationAcquisition.Failure)?.location)
+        advanceTimeBy(3_000)
+        runCurrent()
+        val newSource = SystemClock.elapsedRealtime()
+        listeners.last().onLocationChanged(freshSample(newSource))
+        runCurrent()
+        assertEquals(newSource, (action.await() as LocationAcquisition.Success).location.sourceElapsedRealtime)
+    }
+
+    @Test fun `NFC waits through a reused UTC that appears post login after a wall clock rollback`() = runTest(dispatcher) {
+        val oldTick = SystemClock.elapsedRealtime()
+        advanceTimeBy(1_000L)
+        account = UserAccountSession(1, 2, 4, SystemClock.elapsedRealtime())
+        advanceTimeBy(2_000L)
+        val action = async { manager.acquireServiceOrderLocation() }
+        runCurrent()
+        // The fix predates login by 1s. Rolling wall time back 2s makes it appear only 1s old.
+        val replay = freshSample(0L).also {
+            every { it.locationType } returns AMapLocation.LOCATION_TYPE_SAME_REQ
+            every { it.locationUtcTime } returns System.currentTimeMillis() - 1_000L
+        }
+        val sample = replay.toSample("replay")
+        assertTrue(oldTick < loginFloor && LocationQuality.sampleElapsedRealtime(sample) >= loginFloor)
+        listeners.single().onLocationChanged(replay)
+        runCurrent()
+        assertFalse(action.isCompleted)
+        assertEquals(LocationAcquisition.Failure(LocationFailure.QUALITY), manager.latestEvent())
+
+        val freshTick = SystemClock.elapsedRealtime()
+        listeners.single().onLocationChanged(freshSample(freshTick))
+        runCurrent()
+        assertEquals(freshTick, (action.await() as LocationAcquisition.Success).location.sourceElapsedRealtime)
+    }
+
+    @Test fun `photo and sales retry a half second old pre-login fix within the original request`() = runTest(dispatcher) {
+        val oldTick = SystemClock.elapsedRealtime()
+        advanceTimeBy(500L)
+        account = UserAccountSession(1, 2, 4, SystemClock.elapsedRealtime())
+        val request = async { singleSource.acquireCurrentLocation(loginFloor) }
+        runCurrent()
+        val replay = freshSample(oldTick).also {
+            every { it.locationType } returns AMapLocation.LOCATION_TYPE_SAME_REQ
+            every { it.locationUtcTime } returns System.currentTimeMillis()
+        }
+        listeners.single().onLocationChanged(replay)
+        runCurrent()
+        assertFalse(request.isCompleted)
+        assertEquals(2, listeners.size)
+        advanceTimeBy(1L)
+        val freshTick = SystemClock.elapsedRealtime()
+        listeners.last().onLocationChanged(freshSample(freshTick))
+        runCurrent()
+        assertEquals(freshTick, (request.await() as LocationAcquisition.Success).location.sourceElapsedRealtime)
+    }
+
+    @Test fun `reporting drops a buffered point if login changes before collection resumes`() = runTest(dispatcher) {
+        val delivered = mutableListOf<LocationAcquisition>()
+        val collector = backgroundScope.launch { manager.startContinuousLocation("order-A").collect { delivered += it } }
+        runCurrent()
+        listeners.single().onLocationChanged(freshSample())
+        account = UserAccountSession(1, 2, 4, SystemClock.elapsedRealtime())
+        runCurrent()
+        assertTrue(delivered.isEmpty())
+        collector.cancelAndJoin()
+    }
+
+    @Test fun `new login can locate while previous order is paused or still waiting to collect`() = runTest(dispatcher) {
+        val delayed = manager.startContinuousLocation("delayed-A")
+        val paused = backgroundScope.launch { manager.startContinuousLocation("paused-A", initiallyEnabled = false).collect() }
+        runCurrent()
+        account = null
+        assertEquals(LocationAcquisition.Failure(LocationFailure.UNAVAILABLE), manager.acquireServiceOrderLocation())
+        account = UserAccountSession(1, 2, 3, SystemClock.elapsedRealtime())
+        val action = async { manager.acquireServiceOrderLocation() }
+        runCurrent()
+        val late = backgroundScope.launch { delayed.collect() }
+        runCurrent()
+        assertTrue(late.isCancelled)
+        paused.cancelAndJoin()
+        advanceTimeBy(1)
+        listeners.single().onLocationChanged(freshSample())
+        runCurrent()
+        assertTrue(action.await() is LocationAcquisition.Success)
+        verify(exactly = 1) { client.onDestroy() }
+    }
+
+    @Test fun `previous login cannot block or release the replacement action`() = runTest(dispatcher) {
+        val old = backgroundScope.async { manager.acquireServiceOrderLocation() }
+        runCurrent()
+        account = UserAccountSession(1, 2, 4, SystemClock.elapsedRealtime())
+        val replacement = async { manager.acquireServiceOrderLocation() }
+        runCurrent()
+        assertEquals(2, listeners.size)
+        old.cancelAndJoin()
+        assertEquals(LocationAcquisition.Failure(LocationFailure.BUSY), manager.acquireServiceOrderLocation())
+        advanceTimeBy(1)
+        listeners.last().onLocationChanged(freshSample())
+        runCurrent()
+        assertTrue(replacement.await() is LocationAcquisition.Success)
+    }
+
     @Test fun `shared provider keeps photo acquisition alive when reporting owner stops`() = runTest(dispatcher) {
         useSharedProvider(backgroundScope)
         val collector = backgroundScope.launch { manager.startContinuousLocation("order").collect() }
         runCurrent()
-        val photo = async { singleSource.acquireCurrentLocation() }
+        val photo = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         assertEquals(1, listeners.size)
 
@@ -251,7 +377,7 @@ class AmapLocationAcquisitionTest {
         }
     }
 
-    @Test fun `fresh same request source UTC remains eligible while fix cache stays excluded`() {
+    @Test fun `same request UTC requires a source tick at the login boundary and fix cache stays excluded`() {
         val now = System.currentTimeMillis()
         val raw = sample().also {
             every { it.locationType } returns AMapLocation.LOCATION_TYPE_SAME_REQ
@@ -260,7 +386,7 @@ class AmapLocationAcquisitionTest {
         }
         val fresh = raw.toSample("action")
         assertEquals(now - 1_000L, fresh.locationTime)
-        assertNull(ServiceOrderLocationQuality.rejection(
+        assertEquals(LocationQuality.Rejection.ORDER, ServiceOrderLocationQuality.rejection(
             fresh, fresh.receivedAt, fresh.receivedElapsedRealtime,
             notBeforeElapsedRealtime = fresh.receivedElapsedRealtime - 3_000L,
             maxAgeMs = ServiceOrderLocationQuality.REPORTING_MAX_AGE_MS,
@@ -275,7 +401,7 @@ class AmapLocationAcquisitionTest {
         ))
     }
 
-    @Test fun `reused result without a positive source UTC falls back to SDK time`() {
+    @Test fun `reused result with no source clock cannot use refreshed SDK time`() {
         val sdkTime = System.currentTimeMillis() - 1_000L
         listOf(AMapLocation.LOCATION_TYPE_SAME_REQ, AMapLocation.LOCATION_TYPE_FIX_CACHE).forEach { type ->
             val raw = sample().also {
@@ -284,7 +410,10 @@ class AmapLocationAcquisitionTest {
             }
             listOf(0L, -1L).forEach { sourceUtc ->
                 every { raw.locationUtcTime } returns sourceUtc
-                assertEquals(sdkTime, raw.toSample("fallback").locationTime)
+                every { raw.locationTickTime } returns 0L
+                assertEquals(0L, raw.toSample("no-source").locationTime)
+                every { raw.locationTickTime } returns TimeUnit.MILLISECONDS.toNanos(initialElapsedRealtime)
+                assertEquals(sdkTime, raw.toSample("source-tick").locationTime)
             }
         }
     }
@@ -307,7 +436,7 @@ class AmapLocationAcquisitionTest {
     }
 
     @Test fun `single config metadata duplicate callback and cleanup are real SDK boundary behavior`() = runTest(dispatcher) {
-        val result = async { singleSource.acquireCurrentLocation() }
+        val result = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         val option = options.single()
         assertFalse(option.isLocationCacheEnable)
@@ -333,7 +462,7 @@ class AmapLocationAcquisitionTest {
     }
 
     @Test fun `cancel cleans own client and ignores late callback without starting retry`() = runTest(dispatcher) {
-        val job = async { singleSource.acquireCurrentLocation() }
+        val job = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         job.cancelAndJoin()
         listeners.single().onLocationChanged(sample())
@@ -347,7 +476,7 @@ class AmapLocationAcquisitionTest {
         val raw = sample()
         every { raw.errorCode } returns AMapLocation.ERROR_CODE_FAILURE_CONNECTION
         every { raw.errorInfo } returns "network unavailable"
-        val request = async { singleSource.acquireCurrentLocation() }
+        val request = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         listeners.single().onLocationChanged(raw)
         val failure = request.await() as LocationAcquisition.Failure
@@ -360,7 +489,7 @@ class AmapLocationAcquisitionTest {
     }
 
     @Test fun `quality retry preserves final SDK sample instead of dropping diagnostics`() = runTest(dispatcher) {
-        val request = async { singleSource.acquireCurrentLocation() }
+        val request = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         val stale = sample().also { every { it.time } returns System.currentTimeMillis() - 60_000 }
         listeners.last().onLocationChanged(stale)
@@ -375,7 +504,7 @@ class AmapLocationAcquisitionTest {
     }
 
     @Test fun `timeout destroys isolated client`() = runTest(dispatcher) {
-        val job = async { singleSource.acquireCurrentLocation() }
+        val job = async { singleSource.acquireCurrentLocation(loginFloor) }
         advanceUntilIdle()
         assertEquals(LocationAcquisition.Failure(LocationFailure.TIMEOUT), job.await())
         verify(exactly = 1) { client.onDestroy() }
@@ -384,7 +513,7 @@ class AmapLocationAcquisitionTest {
     @Test fun `single elapsed deadline rejects fresh late callback before converting its sample`() = runTest(dispatcher) {
         var sleepElapsed = 0L
         every { SystemClock.elapsedRealtime() } answers { initialElapsedRealtime + currentTime + sleepElapsed }
-        val action = async { singleSource.acquireCurrentLocation() }
+        val action = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         sleepElapsed = 15_000L
         val late = freshSample()
@@ -401,7 +530,7 @@ class AmapLocationAcquisitionTest {
     @Test fun `single late retry failure retains first rejected sample instead of late evidence`() = runTest(dispatcher) {
         var sleepElapsed = 0L
         every { SystemClock.elapsedRealtime() } answers { initialElapsedRealtime + currentTime + sleepElapsed }
-        val action = async { singleSource.acquireCurrentLocation() }
+        val action = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         // Generic acquisition has no service-order 200m ceiling; low trust must trigger this retry.
         listeners.single().onLocationChanged(freshSample().also {
@@ -436,7 +565,7 @@ class AmapLocationAcquisitionTest {
             val key = mockk<AmapApiKeyProvider>()
             coEvery { key.getAmapApiKey() } coAnswers { keyResponse.await() }
             val isolated = SingleAmapLocationSource(factory, key)
-            val action = async { isolated.acquireCurrentLocation() }
+            val action = async { isolated.acquireCurrentLocation(loginFloor) }
             runCurrent()
             sleepElapsed += 15_000L
             when (lateKeyResult) {
@@ -455,7 +584,7 @@ class AmapLocationAcquisitionTest {
         every { SystemClock.elapsedRealtime() } answers {
             initialElapsedRealtime + if (++clockReads == 1) 0L else 15_000L
         }
-        assertEquals(LocationAcquisition.Failure(LocationFailure.TIMEOUT), singleSource.acquireCurrentLocation())
+        assertEquals(LocationAcquisition.Failure(LocationFailure.TIMEOUT), singleSource.acquireCurrentLocation(loginFloor))
         verify(exactly = 0) { factory.create(any()) }
     }
 
@@ -464,7 +593,7 @@ class AmapLocationAcquisitionTest {
         val key = mockk<AmapApiKeyProvider>()
         coEvery { key.getAmapApiKey() } coAnswers { withContext(NonCancellable) { keyResponse.await() } }
         val isolated = SingleAmapLocationSource(factory, key)
-        val action = async { isolated.acquireCurrentLocation() }
+        val action = async { isolated.acquireCurrentLocation(loginFloor) }
         runCurrent()
         action.cancel()
         every { SystemClock.elapsedRealtime() } returns initialElapsedRealtime + 60_000L
@@ -481,13 +610,13 @@ class AmapLocationAcquisitionTest {
             sleepElapsed += 15_000L
             SdkAmapClientHandle(client)
         }
-        assertEquals(LocationAcquisition.Failure(LocationFailure.TIMEOUT), singleSource.acquireCurrentLocation())
+        assertEquals(LocationAcquisition.Failure(LocationFailure.TIMEOUT), singleSource.acquireCurrentLocation(loginFloor))
         verify(exactly = 0) { client.setLocationListener(any()) }
         verify(exactly = 1) { client.onDestroy() }
 
         every { factory.create(any()) } returns SdkAmapClientHandle(client)
         every { client.setLocationOption(any()) } answers { sleepElapsed += 15_000L }
-        assertEquals(LocationAcquisition.Failure(LocationFailure.TIMEOUT), singleSource.acquireCurrentLocation())
+        assertEquals(LocationAcquisition.Failure(LocationFailure.TIMEOUT), singleSource.acquireCurrentLocation(loginFloor))
         verify(exactly = 0) { client.startLocation() }
         verify(exactly = 2) { client.onDestroy() }
     }
@@ -496,7 +625,7 @@ class AmapLocationAcquisitionTest {
         every { client.setLocationListener(any()) } answers {
             firstArg<AMapLocationListener>().onLocationChanged(freshSample())
         }
-        assertTrue(singleSource.acquireCurrentLocation() is LocationAcquisition.Success)
+        assertTrue(singleSource.acquireCurrentLocation(loginFloor) is LocationAcquisition.Success)
         verify(exactly = 0) { client.setLocationOption(any()) }
         verify(exactly = 0) { client.startLocation() }
         verify(exactly = 1) { client.onDestroy() }
@@ -506,12 +635,12 @@ class AmapLocationAcquisitionTest {
         var sleepElapsed = 0L
         every { SystemClock.elapsedRealtime() } answers { initialElapsedRealtime + currentTime + sleepElapsed }
         every { client.onDestroy() } answers { sleepElapsed += 15_000L }
-        val first = async { singleSource.acquireCurrentLocation() }
+        val first = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         listeners.single().onLocationChanged(freshSample())
         assertEquals(LocationAcquisition.Failure(LocationFailure.TIMEOUT), first.await())
 
-        val next = async { singleSource.acquireCurrentLocation() }
+        val next = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         listeners.last().onLocationChanged(freshSample().also {
             every { it.errorCode } returns AMapLocation.ERROR_CODE_FAILURE_LOCATION_PERMISSION
@@ -595,7 +724,7 @@ class AmapLocationAcquisitionTest {
             val keyResponse = CompletableDeferred<String?>()
             val key = mockk<AmapApiKeyProvider>()
             coEvery { key.getAmapApiKey() } coAnswers { keyResponse.await() }
-            val isolated = ContinuousAmapLocationManager(factory, key, runtimeReadiness)
+            val isolated = ContinuousAmapLocationManager(factory, key, runtimeReadiness) { account }
             val action = async { isolated.acquireServiceOrderLocation() }
             runCurrent()
             sleepElapsed += 60_000L
@@ -842,7 +971,7 @@ class AmapLocationAcquisitionTest {
         every { client.startLocation() } throws acquisitionError
         every { client.stopLocation() } throws cleanupError
 
-        assertEquals(LocationAcquisition.Failure(LocationFailure.UNAVAILABLE), singleSource.acquireCurrentLocation())
+        assertEquals(LocationAcquisition.Failure(LocationFailure.UNAVAILABLE), singleSource.acquireCurrentLocation(loginFloor))
 
         verify(exactly = 1) {
             LocationEventTracker.trackError(LocationEventTracker.EventType.AMAP_SINGLE_LOCATION_FAIL, acquisitionError, any())
@@ -864,11 +993,11 @@ class AmapLocationAcquisitionTest {
         assertFalse(continuousOption.captured.isLocationCacheEnable)
         assertFalse(continuousOption.captured.isOnceLocation)
         assertEquals(30_000, continuousOption.captured.interval)
-        val single = async { singleSource.acquireCurrentLocation() }
+        val single = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         listeners.single().onLocationChanged(sample())
         assertTrue(single.await() is LocationAcquisition.Success)
-        val cancelled = async { singleSource.acquireCurrentLocation() }
+        val cancelled = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
         cancelled.cancelAndJoin()
         verify(exactly = 0) { continuous.stopLocation() }
@@ -957,7 +1086,7 @@ class AmapLocationAcquisitionTest {
         coEvery { keyProvider.getAmapApiKey() } coAnswers {
             withContext(NonCancellable) { keyResponse.await() }
         }
-        val isolatedManager = ContinuousAmapLocationManager(factory, keyProvider, runtimeReadiness)
+        val isolatedManager = ContinuousAmapLocationManager(factory, keyProvider, runtimeReadiness) { account }
         val collector = backgroundScope.launch { isolatedManager.startContinuousLocation(owner = "test-owner").collect() }
         runCurrent()
         collector.cancel()
@@ -970,7 +1099,7 @@ class AmapLocationAcquisitionTest {
         val keyResponse = CompletableDeferred<String>()
         val keyProvider = mockk<AmapApiKeyProvider>()
         coEvery { keyProvider.getAmapApiKey() } coAnswers { keyResponse.await() }
-        val isolatedManager = ContinuousAmapLocationManager(factory, keyProvider, runtimeReadiness)
+        val isolatedManager = ContinuousAmapLocationManager(factory, keyProvider, runtimeReadiness) { account }
         val events = mutableListOf<LocationAcquisition>()
         val collector = backgroundScope.launch {
             isolatedManager.startContinuousLocation("order-1").collect { events += it }
@@ -1606,7 +1735,7 @@ class AmapLocationAcquisitionTest {
         val keys = mockk<AmapApiKeyProvider>()
         var keyReads = 0
         coEvery { keys.getAmapApiKey() } coAnswers { if (++keyReads == 1) keyResponse.await() else "key" }
-        val isolated = ContinuousAmapLocationManager(factory, keys, runtimeReadiness)
+        val isolated = ContinuousAmapLocationManager(factory, keys, runtimeReadiness) { account }
         val collector = backgroundScope.launch { isolated.startContinuousLocation("order").collect() }
         runCurrent()
         verify(exactly = 0) { factory.create(any()) }
@@ -1850,9 +1979,9 @@ class AmapLocationAcquisitionTest {
             }
             override fun remove(task: Runnable) { scheduled.remove(task)?.cancel() }
         }
-        val provider = SerializedAmapClientProvider(factory, scheduler)
+        val provider = SerializedAmapClientProvider(factory, scheduler, currentAccount = { account })
         val key = mockk<AmapApiKeyProvider> { coEvery { getAmapApiKey() } returns "test-key" }
-        manager = ContinuousAmapLocationManager(provider, key, runtimeReadiness)
+        manager = ContinuousAmapLocationManager(provider, key, runtimeReadiness) { account }
         singleSource = SingleAmapLocationSource(provider, key)
     }
 

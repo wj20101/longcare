@@ -6,7 +6,7 @@ import android.os.SystemClock
 import com.amap.api.location.AMapLocation
 import com.amap.api.location.AMapLocationClientOption
 import com.amap.api.location.AMapLocationListener
-import com.ytone.longcare.domain.location.LocationAccount
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.domain.repository.UserSessionRepository
 import com.ytone.longcare.features.location.tracker.LocationEventTracker
 import javax.inject.Inject
@@ -39,18 +39,14 @@ class SerializedAmapClientProvider(
     private val scheduler: AmapCycleScheduler,
     private val checkStartAllowed: () -> Unit = {},
     private val failureLocation: (Int) -> AMapLocation = ::newSchedulerFailureLocation,
-    private val currentAccount: () -> LocationAccount? = { LocationAccount(0, 0, 0) },
+    private val currentAccount: () -> UserAccountSession?,
 ) : AmapClientProvider {
     @Inject constructor(rawFactory: AmapLocationClientFactory, sessions: UserSessionRepository) : this(
         rawFactory, MainAmapCycleScheduler(), rawFactory::checkStartAllowed,
-        currentAccount = {
-            // Match the facade and order lifecycle's published business identity. Token refresh
-            // changes sessionSnapshot.generation (and briefly clears its user), not this scope.
-            sessions.sessionState.value.user?.let { LocationAccount(it.companyId, it.accountId, it.userId) }
-        },
+        currentAccount = { sessions.sessionSnapshot.value.accountSession },
     )
 
-    private inner class LogicalHandle(val apiKey: String, val account: LocationAccount) : AmapClientHandle {
+    private inner class LogicalHandle(val apiKey: String, val account: UserAccountSession) : AmapClientHandle {
         var option: AMapLocationClientOption? = null
         var listener: AMapLocationListener? = null
         var listenerGeneration = 0L
@@ -170,7 +166,7 @@ class SerializedAmapClientProvider(
         fun participating(): Boolean = stillRegistered() && owner.running
     }
 
-    private inner class Flight(val startedAt: Long, val deadline: Long, val account: LocationAccount) {
+    private inner class Flight(val startedAt: Long, val deadline: Long, val account: UserAccountSession) {
         val recipients = linkedMapOf<LogicalHandle, Recipient>()
         lateinit var listener: AMapLocationListener
         var timeoutTask: Runnable? = null
@@ -187,7 +183,7 @@ class SerializedAmapClientProvider(
     // process. Clearing handles or changing accounts must never make that state reusable.
     private var cleanupFailureLatched = false
     private var scopeKnown = false
-    private var observedAccount: LocationAccount? = null
+    private var observedAccount: UserAccountSession? = null
 
     override fun create(apiKey: String): AmapClientHandle {
         checkMain()
@@ -197,7 +193,7 @@ class SerializedAmapClientProvider(
         return LogicalHandle(apiKey, account).also(owners::add)
     }
 
-    private fun refreshScope(): LocationAccount? {
+    private fun refreshScope(): UserAccountSession? {
         val account = currentAccount()
         if (!scopeKnown) {
             scopeKnown = true

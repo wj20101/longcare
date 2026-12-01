@@ -10,7 +10,8 @@ import com.ytone.longcare.domain.location.LocationFailure
 import com.ytone.longcare.domain.location.LocationRecoveryRecord
 import com.ytone.longcare.domain.location.LocationRecoveryStore
 import com.ytone.longcare.domain.order.OrderRepository
-import com.ytone.longcare.domain.repository.SessionState
+import com.ytone.longcare.features.location.manager.LocationTrackingManager
+import com.ytone.longcare.features.location.session.LocationSessionLifecycleObserver
 import com.ytone.longcare.features.location.core.LocationForegroundServiceController
 import com.ytone.longcare.features.location.core.LocationKeepAliveManager
 import com.ytone.longcare.features.location.reporting.LocationReportingManager
@@ -19,6 +20,8 @@ import com.ytone.longcare.features.location.tracker.LocationEventTracker
 import com.ytone.longcare.model.LocationResult
 import com.ytone.longcare.model.ServiceOrderStateModel
 import com.ytone.longcare.model.User
+import com.ytone.longcare.model.UserAccountSession
+import com.ytone.longcare.model.UserSessionSnapshot
 import com.ytone.longcare.model.result.ApiResult
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -100,7 +103,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             start()
             val activeLock = requireSamplingWakeLock()
             sample()
-            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any(), any()) }
 
             enabled = false
             tick()
@@ -118,7 +121,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             requireSamplingWakeLock()
             assertEquals(1, startedSubscriptions)
             sample()
-            coVerify(exactly = 2) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 2) { service.locationRepository.addPosition(10, any(), any(), any()) }
             verify(exactly = 1) { controller.start(any(), any(), 10) }
             assertEquals(LocationReportingStatus.ACTIVE, manager.status.value)
         }
@@ -134,7 +137,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             assertEquals(1, subscriptions)
             assertEquals(1, startedSubscriptions)
             sample()
-            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any(), any()) }
             assertEquals(LocationReportingStatus.ACTIVE, manager.status.value)
         }
     }
@@ -155,7 +158,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             tick()
             sample()
             coVerify(exactly = 1) { service.continuousAmapLocationManager.syncAppVisibility(any()) }
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
         }
     }
 
@@ -205,7 +208,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             assertEquals(1, subscriptions)
             assertEquals(1, startedSubscriptions)
             verify(exactly = 0) { controller.stop() }
-            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any(), any()) }
         }
     }
 
@@ -222,7 +225,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             assertEquals(1, startedSubscriptions)
             verify(exactly = 1) { controller.start(any(), any(), 10) }
             sample()
-            coVerify(exactly = 1) { service.locationRepository.addPosition(10, 31.0, 121.0) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, 31.0, 121.0, login) }
         }
     }
 
@@ -230,7 +233,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
         withFixture {
             start()
             val activeLock = requireSamplingWakeLock()
-            users.value = SessionState.Unknown
+            users.value = UserSessionSnapshot.Unresolved
             tick()
             assertFalse(samplingEnabled)
             assertFalse(activeLock.isHeld)
@@ -238,7 +241,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             runCurrent()
             assertFalse(samplingEnabled)
             sample()
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
         }
     }
 
@@ -251,14 +254,14 @@ class LocationTrackingServiceSamplingRecoveryTest {
             assertEquals(0, subscriptions)
             assertTrue(shadowOf(service).isStoppedBySelf)
             sample()
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
         }
     }
 
     @Test fun `pausing cancels an in-flight request and resuming waits for a new sample`() = runTest {
         withFixture {
             var requestCancelled = false
-            coEvery { service.locationRepository.addPosition(any(), any(), any()) } coAnswers {
+            coEvery { service.locationRepository.addPosition(any(), any(), any(), any()) } coAnswers {
                 try { awaitCancellation() }
                 finally { requestCancelled = true }
             }
@@ -266,18 +269,18 @@ class LocationTrackingServiceSamplingRecoveryTest {
             advanceTimeBy(15_000L)
             runCurrent()
             sample()
-            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any(), any()) }
 
             enabled = false
             tick()
             assertTrue(requestCancelled)
             enabled = true
             tick()
-            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any(), any()) }
 
-            coEvery { service.locationRepository.addPosition(any(), any(), any()) } returns ApiResult.Success(Unit)
+            coEvery { service.locationRepository.addPosition(any(), any(), any(), any()) } returns ApiResult.Success(Unit)
             sample()
-            coVerify(exactly = 2) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 2) { service.locationRepository.addPosition(10, any(), any(), any()) }
         }
     }
 
@@ -290,12 +293,12 @@ class LocationTrackingServiceSamplingRecoveryTest {
             assertFalse(shadowOf(service).isStoppedBySelf)
             assertEquals(LocationReportingStatus.LOCATING, manager.status.value)
             verify(exactly = 0) { controller.stop() }
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
             coVerify(exactly = 1) { service.continuousAmapLocationManager.setSamplingEnabled(any(), true) }
             coVerify(exactly = 0) { service.continuousAmapLocationManager.setSamplingEnabled(any(), false) }
 
             sample()
-            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any(), any()) }
             assertEquals(LocationReportingStatus.ACTIVE, manager.status.value)
             verify(exactly = 1) { controller.start(any(), any(), 10) }
             repeat(3) { tick() }
@@ -316,12 +319,12 @@ class LocationTrackingServiceSamplingRecoveryTest {
                 assertEquals(1, subscriptions)
                 assertEquals(1, startedSubscriptions)
                 assertTrue(shadowOf(service).lastForegroundNotification != null)
-                coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+                coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
 
                 power.setIsDeviceIdleMode(false)
                 tick()
                 sample()
-                coVerify(exactly = 1) { service.locationRepository.addPosition(10, 31.0, 121.0) }
+                coVerify(exactly = 1) { service.locationRepository.addPosition(10, 31.0, 121.0, login) }
                 assertEquals(LocationReportingStatus.ACTIVE, manager.status.value)
                 assertEquals(1, startedSubscriptions)
                 verify(exactly = 1) { controller.start(any(), any(), 10) }
@@ -343,7 +346,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             tick()
             assertEquals(0, subscriptions)
             assertFalse(activeLock.isHeld)
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
         }
     }
 
@@ -357,7 +360,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             assertTrue(shadowOf(service).isStoppedBySelf)
             assertFalse(activeLock.isHeld)
             sample()
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
         }
     }
 
@@ -365,20 +368,20 @@ class LocationTrackingServiceSamplingRecoveryTest {
         withFixture {
             start()
             val activeLock = requireSamplingWakeLock()
-            users.value = SessionState.Unknown
+            users.value = UserSessionSnapshot.Unresolved
             tick()
             assertEquals(1, subscriptions)
             assertFalse(samplingEnabled)
             assertFalse(activeLock.isHeld)
             assertFalse(shadowOf(service).isStoppedBySelf)
-            users.value = SessionState.LoggedIn(user)
+            users.value = UserSessionSnapshot(2L, user, login)
             tick()
             assertEquals(1, subscriptions)
             assertTrue(samplingEnabled)
             requireSamplingWakeLock()
             assertEquals(1, startedSubscriptions)
             sample()
-            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any(), any()) }
             verify(exactly = 1) { controller.start(any(), any(), 10) }
         }
     }
@@ -393,7 +396,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             assertFalse(activeLock.isHeld)
             tick()
             sample()
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
             verify(exactly = 1) { controller.stop() }
         }
     }
@@ -456,8 +459,8 @@ class LocationTrackingServiceSamplingRecoveryTest {
             runCurrent()
             assertTrue(currentLock.isHeld)
             sample()
-            coVerify(exactly = 0) { service.locationRepository.addPosition(10, any(), any()) }
-            coVerify(exactly = 1) { service.locationRepository.addPosition(11, any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(10, any(), any(), any()) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(11, any(), any(), any()) }
 
             manager.onOrderEnded(11)
             runCurrent()
@@ -477,7 +480,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             tick()
             sample()
             assertFalse(activeLock.isHeld)
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
         }
     }
 
@@ -487,16 +490,53 @@ class LocationTrackingServiceSamplingRecoveryTest {
                 start()
                 val activeLock = requireSamplingWakeLock()
 
-                users.value = replacement?.let { SessionState.LoggedIn(it) } ?: SessionState.LoggedOut
-                manager.setAccount(replacement?.let { LocationAccount(it.companyId, it.accountId, it.userId) })
+                val nextLogin = replacement?.let { UserAccountSession(it.companyId, it.accountId, it.userId, testScheduler.currentTime) }
+                users.value = UserSessionSnapshot(2L, replacement, nextLogin)
+                manager.setAccount(nextLogin)
                 runCurrent()
                 assertEquals(0, subscriptions)
                 assertFalse(activeLock.isHeld)
                 tick()
                 sample()
-                coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+                coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
                 verify(exactly = 1) { controller.stop() }
             }
+        }
+    }
+
+    @Test fun `credential refresh keeps the owner while same user relogin drops its buffered upload and lock`() = runTest {
+        withFixture {
+            LocationSessionLifecycleObserver(backgroundScope, service.userSessionRepository, LocationTrackingManager(manager)).start()
+            start()
+            val previousLock = requireSamplingWakeLock()
+            sample()
+            advanceTimeBy(1_000)
+            users.value = UserSessionSnapshot(2L, user.copy(token = "refreshed"), login)
+            sample()
+            tick()
+            coVerify(exactly = 2) { service.locationRepository.addPosition(10, any(), any(), login) }
+            assertSame(previousLock, requireSamplingWakeLock())
+
+            sample() // This third point is waiting for the next 30-second dispatch.
+            val nextLogin = UserAccountSession(login.companyId, login.accountId, login.userId, testScheduler.currentTime)
+            users.value = UserSessionSnapshot(3L, null)
+            users.value = UserSessionSnapshot(4L, user, nextLogin)
+            runCurrent()
+            assertEquals(0, subscriptions)
+            assertFalse(previousLock.isHeld)
+            assertEquals(LocationReportingStatus.IDLE, manager.status.value)
+            verify(exactly = 1) { controller.stop() }
+            tick()
+            coVerify(exactly = 2) { service.locationRepository.addPosition(any(), any(), any(), any()) }
+            assertEquals(null, manager.pendingRecovery.value)
+
+            start(ready = false)
+            sample()
+            coVerify(exactly = 0) { service.locationRepository.addPosition(10, any(), any(), nextLogin) }
+            manager.onOrderStarted(10)
+            runCurrent()
+            sample()
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any(), nextLogin) }
         }
     }
 
@@ -511,7 +551,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             assertFalse(activeLock.isHeld)
             tick()
             sample()
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
         }
     }
 
@@ -531,7 +571,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
             assertTrue(samplingEnabled)
             requireSamplingWakeLock()
             sample()
-            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any()) }
+            coVerify(exactly = 1) { service.locationRepository.addPosition(10, any(), any(), any()) }
             verify(exactly = 0) { controller.start(any(), any(), any()) }
         }
     }
@@ -553,7 +593,8 @@ class LocationTrackingServiceSamplingRecoveryTest {
         private val store = mockk<LocationRecoveryStore>(relaxed = true)
         val manager = LocationReportingManager(keepAlive, orders, scope.backgroundScope, store)
         val user = User(companyId = 1, accountId = 2, userId = 3)
-        val users = MutableStateFlow<SessionState>(SessionState.LoggedIn(user))
+        val login = UserAccountSession(user.companyId, user.accountId, user.userId, 0L)
+        val users = MutableStateFlow(UserSessionSnapshot(1L, user, login))
         private val samples = MutableSharedFlow<LocationAcquisition>(extraBufferCapacity = 1)
         var enabled = true
         var permission = true
@@ -581,7 +622,7 @@ class LocationTrackingServiceSamplingRecoveryTest {
                 locationRepository = mockk(relaxed = true)
                 locationClock = mockk()
                 recoveryStore = store
-                userSessionRepository = mockk { every { sessionState } returns users }
+                userSessionRepository = mockk { every { sessionSnapshot } returns users }
                 runtimeReadiness = mockk {
                     every { hasLocationPermission() } answers { permission }
                     every { isLocationServiceEnabled() } answers { enabled }
@@ -609,8 +650,8 @@ class LocationTrackingServiceSamplingRecoveryTest {
             coEvery { service.continuousAmapLocationManager.isSamplingStalled(any()) } coAnswers {
                 samplingEnabled && testScheduler.currentTime - lastCallback >= 90_000L
             }
-            coEvery { service.locationRepository.addPosition(any(), any(), any()) } returns ApiResult.Success(Unit)
-            manager.setAccount(LocationAccount(1, 2, 3))
+            coEvery { service.locationRepository.addPosition(any(), any(), any(), any()) } returns ApiResult.Success(Unit)
+            manager.setAccount(login)
         }
 
         fun start(ready: Boolean = true, orderId: Long = 10) {

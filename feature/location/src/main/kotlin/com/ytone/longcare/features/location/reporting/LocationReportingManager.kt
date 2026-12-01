@@ -2,7 +2,7 @@ package com.ytone.longcare.features.location.reporting
 
 import com.ytone.longcare.common.utils.logI
 import com.ytone.longcare.core.common.di.ApplicationScope
-import com.ytone.longcare.domain.location.LocationAccount
+import com.ytone.longcare.domain.location.locationAccount
 import com.ytone.longcare.domain.location.LocationRecoveryRecord
 import com.ytone.longcare.domain.location.LocationRecoveryStore
 import com.ytone.longcare.domain.order.OrderRepository
@@ -13,6 +13,7 @@ import com.ytone.longcare.domain.order.ServiceOrderLifecycle
 import com.ytone.longcare.features.location.core.LocationKeepAliveManager
 import com.ytone.longcare.model.OrderKey
 import com.ytone.longcare.model.ServiceOrderStateModel
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.model.result.ApiResult
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,6 +25,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,44 +45,44 @@ class LocationReportingManager @Inject constructor(
     private val lifecycleLock = Any()
     private var current: LocationReportingSession? = null
     private var monitoringAllowed = false
-    private var account: LocationAccount? = null
-    private var lifecycleRevision = 0L
+    private var login: UserAccountSession? = null
+    private var mayRestoreFromDisk = true
     // One serialized, conflated identity writer; no coordinate queue and no initial clearing on boot.
-    private val recoveryWrites = Channel<LocationRecoveryRecord?>(Channel.CONFLATED)
+    private data class RecoveryWrite(val record: LocationRecoveryRecord, val login: UserAccountSession)
+    private val recoveryWrites = Channel<RecoveryWrite?>(Channel.CONFLATED)
     private var lastRecoveryRecord: LocationRecoveryRecord? = null
     init {
         scope.launch {
-            for (record in recoveryWrites) {
-                try { if (record == null) recoveryStore.clear() else recoveryStore.save(record) }
+            recoveryWrites.receiveAsFlow().collectLatest { write ->
+                try { if (write == null) recoveryStore.clear() else recoveryStore.save(write.record, write.login) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) {
-                    synchronized(lifecycleLock) { if (lastRecoveryRecord == record) lastRecoveryRecord = null }
+                    synchronized(lifecycleLock) { if (lastRecoveryRecord == write?.record) lastRecoveryRecord = null }
                     logI("定位恢复信息保存失败: ${error.javaClass.simpleName}")
                 }
             }
         }
     }
 
-    fun setAccount(value: LocationAccount?) = synchronized(lifecycleLock) {
-        if (account != null && account != value) stopLocked()
-        val accountChanged = account != value
-        account = value
-        monitoringAllowed = value != null
-        if (value == null) {
+    fun setAccount(value: UserAccountSession?) = synchronized(lifecycleLock) {
+        val changed = login !== value
+        if (value == null || (changed && login != null)) {
+            if (current == null) recoveryWrites.trySend(null)
             stopLocked()
-            recoveryWrites.trySend(null)
             _orderState.value = null
-        } else {
+        }
+        login = value
+        monitoringAllowed = value != null
+        if (value != null) {
             if (_orderState.value?.isInProgress() == true) current?.setEnabled(true)
-            if (accountChanged && current == null) {
-                val revision = lifecycleRevision
+            if (changed && mayRestoreFromDisk) {
                 scope.launch {
                     val record = try { recoveryStore.read() }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
                     synchronized(lifecycleLock) {
-                        if (account == value && current == null && revision == lifecycleRevision) {
-                            _pendingRecovery.value = record?.takeIf { it.account == value }
+                        if (login === value && mayRestoreFromDisk) {
+                            _pendingRecovery.value = record?.takeIf { it.account == value.locationAccount() }
                         }
                     }
                 }
@@ -92,11 +95,13 @@ class LocationReportingManager @Inject constructor(
         current?.setEnabled(false)
     }
 
-    internal fun restore(record: LocationRecoveryRecord, identity: LocationAccount): Pair<LocationReportingSession, Long>? =
+    internal fun restore(record: LocationRecoveryRecord, restoringLogin: UserAccountSession): Pair<LocationReportingSession, Long>? =
         synchronized(lifecycleLock) {
-            if (record.account != identity || (account != null && account != identity)) return@synchronized null
-            if (current?.owner?.let { it != record.sessionId } == true) return@synchronized null
-            account = identity
+            if (record.account != restoringLogin.locationAccount() || (login != null && login !== restoringLogin)) return@synchronized null
+            val active = current
+            if (active == null && !mayRestoreFromDisk) return@synchronized null
+            if (active != null && (active.owner != record.sessionId || active.orderId != record.orderId)) return@synchronized null
+            login = restoringLogin
             monitoringAllowed = true
             val session = ensureSessionLocked(record.orderId, record.sessionId)
             session.trackingRequested = true
@@ -142,7 +147,7 @@ class LocationReportingManager @Inject constructor(
 
     fun resumePendingRecovery() = synchronized(lifecycleLock) {
         val record = _pendingRecovery.value ?: return@synchronized
-        if (!monitoringAllowed || record.account != account || current != null) return@synchronized
+        if (!monitoringAllowed || record.account != login?.locationAccount() || current != null) return@synchronized
         val session = ensureSessionLocked(record.orderId, record.sessionId)
         session.trackingRequested = true
         _pendingRecovery.value = null
@@ -219,7 +224,7 @@ class LocationReportingManager @Inject constructor(
         val session = LocationReportingSession(
             orderId,
             restoredOwner ?: "location_report_${orderId}_${UUID.randomUUID()}",
-            checkNotNull(account) { "location_account_not_ready" },
+            checkNotNull(login) { "location_account_not_ready" },
         )
         current = session
         _pendingRecovery.value = null
@@ -283,7 +288,7 @@ class LocationReportingManager @Inject constructor(
     }
 
     private fun stopLocked() {
-        lifecycleRevision += 1
+        mayRestoreFromDisk = false
         _pendingRecovery.value = null
         _status.value = LocationReportingStatus.IDLE
         val previous = current ?: return
@@ -297,10 +302,10 @@ class LocationReportingManager @Inject constructor(
 
     private fun persistLocked(session: LocationReportingSession) {
         if (!session.canUpload() || !session.trackingRequested) return
-        val record = LocationRecoveryRecord(session.account, session.orderId, session.owner)
+        val record = LocationRecoveryRecord(session.login.locationAccount(), session.orderId, session.owner)
         if (lastRecoveryRecord != record) {
             lastRecoveryRecord = record
-            recoveryWrites.trySend(record)
+            recoveryWrites.trySend(RecoveryWrite(record, session.login))
         }
     }
 
