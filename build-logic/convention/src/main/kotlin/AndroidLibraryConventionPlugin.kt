@@ -9,11 +9,16 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
         target.pluginManager.apply("com.android.library")
 
         val appCompileSdkVersion = target.intProperty("appCompileSdkVersion")
+        val appCompileSdkMinorVersion = target.intProperty("appCompileSdkMinorVersion")
         val appMinSdkVersion = target.intProperty("appMinSdkVersion")
         val appJdkVersion = target.intProperty("appJdkVersion")
 
         target.extensions.configure<LibraryExtension> {
-            compileSdk = appCompileSdkVersion
+            compileSdk {
+                version = release(appCompileSdkVersion) {
+                    minorApiLevel = appCompileSdkMinorVersion
+                }
+            }
 
             defaultConfig {
                 minSdk = appMinSdkVersion

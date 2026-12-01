@@ -9,7 +9,7 @@
 | 项目 | 当前值 | 事实来源 |
 |---|---:|---|
 | Application ID | `com.ytone.longcare` | app/build.gradle.kts |
-| `compileSdk` | 37 | `constants.gradle.kts` |
+| `compileSdk` | 37.1 | `constants.gradle.kts` |
 | `targetSdk` | 36 | `constants.gradle.kts` |
 | `minSdk` | 24 | `constants.gradle.kts` |
 | JDK / JVM toolchain | 21 | `constants.gradle.kts`、约定插件 |
@@ -28,7 +28,7 @@ JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SH
 
 | 领域 | 组件 | 版本 |
 |---|---|---:|
-| UI | Jetpack Compose BOM | 2026.09.00 |
+| UI | Jetpack Compose BOM | 2026.11.01 |
 | UI | Material 3 / Adaptive Navigation Suite | 由 Compose BOM 管理 |
 | Navigation | Navigation 3 runtime / ui | 1.2.0 |
 | Navigation state | Lifecycle ViewModel Navigation 3 decorator | 2.11.0 |

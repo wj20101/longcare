@@ -1,4 +1,5 @@
 extra.set("appCompileSdkVersion", 37)
+extra.set("appCompileSdkMinorVersion", 1)
 extra.set("appTargetSdkVersion", 36)
 extra.set("appMinSdkVersion", 24)
 extra.set("appJdkVersion", 21)
