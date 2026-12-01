@@ -7,12 +7,14 @@ import com.ytone.longcare.common.utils.logI
 import com.ytone.longcare.domain.repository.UserSessionRepository
 import com.ytone.longcare.common.network.RequestSessionGeneration
 import com.ytone.longcare.model.User
+import com.ytone.longcare.model.UserAccountSession
 import okhttp3.Interceptor
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
 import org.json.JSONObject
 import java.security.SecureRandom
+import java.io.IOException
 import javax.inject.Inject
 
 class RequestInterceptor @Inject constructor(
@@ -31,6 +33,13 @@ class RequestInterceptor @Inject constructor(
             return chain.proceed(request)
         }
 
+        // Retrofit may queue a position until after a relogin. Bind headers to the same snapshot
+        // checked here so that a later operator's credentials can never sign that position.
+        val snapshot = userSessionRepository.sessionSnapshot.value
+        val expectedLogin = request.tag(UserAccountSession::class.java)
+        if (expectedLogin != null && (snapshot.accountSession !== expectedLogin || snapshot.user == null)) {
+            throw IOException("Location request login changed")
+        }
         val method = request.method
         val newRequestBuilder = request.newBuilder()
         val randomString = generateRandomString(32)
@@ -39,8 +48,6 @@ class RequestInterceptor @Inject constructor(
         // 密钥只存在于当前请求的生命周期内，请求完成后自动释放
         newRequestBuilder.tag(AesKeyTag::class.java, AesKeyTag(randomString))
         
-        // Capture user + generation once. A changing/unknown session never supplies old credentials.
-        val snapshot = userSessionRepository.sessionSnapshot.value
         newRequestBuilder.tag(RequestSessionGeneration::class.java,
             snapshot.user?.let { RequestSessionGeneration(snapshot.generation) })
         val map = iniHttpHeader(randomString, snapshot.user)

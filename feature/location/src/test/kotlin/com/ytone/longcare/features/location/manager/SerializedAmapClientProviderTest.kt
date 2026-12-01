@@ -3,7 +3,8 @@ package com.ytone.longcare.features.location.manager
 import com.amap.api.location.AMapLocation
 import com.amap.api.location.AMapLocationClientOption
 import com.amap.api.location.AMapLocationListener
-import com.ytone.longcare.domain.location.LocationAccount
+import com.ytone.longcare.model.UserAccountSession
+import com.ytone.longcare.model.UserSessionSnapshot
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -213,7 +214,7 @@ class SerializedAmapClientProviderTest {
         val oldNative = fixture.raw
         val oldCallback = requireNotNull(oldNative.listener)
         oldCallback.onLocationChanged(sample()) // Already queued when the account changes.
-        fixture.account = LocationAccount(1, 1, 2)
+        fixture.account = UserAccountSession(1, 1, 2, 0L)
         val newOwner = fixture.owner(option(single = true)) { newResults++ }
         fixture.start(newOwner)
         assertEquals(1, oldNative.stops)
@@ -250,9 +251,9 @@ class SerializedAmapClientProviderTest {
         val continuous = fixture.owner(option()) { continuousResults++ }
         fixture.start(continuous)
         val native = fixture.raw
-        val previousAccount = requireNotNull(fixture.account)
-        fixture.account = previousAccount.copy()
-        assertNotSame(previousAccount, fixture.account)
+        val previous = fixture.snapshot
+        fixture.snapshot = UserSessionSnapshot(previous.generation + 1, null, previous.accountSession)
+        assertSame(previous.accountSession, fixture.account)
         val single = fixture.owner(option(single = true)) { singleResults++ }
         fixture.start(single)
         assertEquals(1, fixture.factory.clients.size)
@@ -276,7 +277,7 @@ class SerializedAmapClientProviderTest {
         var delivered = 0
         val callback: (AMapLocation?) -> Unit = {
             delivered++
-            fixture.account = LocationAccount(1, 1, 2)
+            fixture.account = UserAccountSession(1, 1, 2, 0L)
         }
         val first = fixture.owner(option(), callback)
         val second = fixture.owner(option(), callback)
@@ -308,7 +309,7 @@ class SerializedAmapClientProviderTest {
             assertEquals("amap_account_unavailable", logoutFailure?.message)
             assertEquals(1, native.stops)
             assertEquals(1, native.destroys)
-            listOf(LocationAccount(1, 1, 2), null, LocationAccount(1, 1, 3)).forEach { account ->
+            listOf(UserAccountSession(1, 1, 2, 0L), null, UserAccountSession(1, 1, 3, 0L)).forEach { account ->
                 fixture.account = account
                 val replacementFailure = runCatching { fixture.provider.create("test-key") }.exceptionOrNull()
                 assertEquals(if (account == null) "amap_account_unavailable" else "amap_scheduler_unavailable",
@@ -363,7 +364,7 @@ class SerializedAmapClientProviderTest {
         assertTrue(fixture.factory.clients.isEmpty())
 
         fixture.startFailure = null
-        fixture.account = LocationAccount(1, 1, 2)
+        fixture.account = UserAccountSession(1, 1, 2, 0L)
         val replacement = fixture.owner(option()) {}
         fixture.start(replacement)
         oldOwner.onDestroy()
@@ -500,7 +501,10 @@ class SerializedAmapClientProviderTest {
     private class Fixture {
         val scheduler = Scheduler()
         val factory = Factory()
-        var account: LocationAccount? = LocationAccount(1, 1, 1)
+        var snapshot = UserSessionSnapshot(1L, null, UserAccountSession(1, 1, 1, 0L))
+        var account: UserAccountSession?
+            get() = snapshot.accountSession
+            set(value) { snapshot = UserSessionSnapshot(snapshot.generation + 1, null, value) }
         var startFailure: Exception? = null
         val provider = SerializedAmapClientProvider(
             rawFactory = factory,

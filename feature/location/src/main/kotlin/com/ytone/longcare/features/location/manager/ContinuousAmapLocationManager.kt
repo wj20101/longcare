@@ -12,6 +12,8 @@ import com.ytone.longcare.domain.location.LocationAcquisition
 import com.ytone.longcare.domain.location.LocationFailure
 import com.ytone.longcare.domain.location.LocationQuality
 import com.ytone.longcare.domain.location.ServiceOrderLocationQuality
+import com.ytone.longcare.domain.repository.UserSessionRepository
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.features.location.core.AndroidLocationRuntimeReadiness
 import com.ytone.longcare.features.location.tracker.ContinuousLocationDiagnostics
 import com.ytone.longcare.features.location.tracker.LocationEventTracker
@@ -30,17 +32,24 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** 签到、签退借用订单采集流；底层单次请求由共享 provider 与销售、拍照协调。 */
 @Singleton
-class ContinuousAmapLocationManager @Inject constructor(
+class ContinuousAmapLocationManager(
     private val clientFactory: AmapClientProvider,
     private val amapApiKeyProvider: AmapApiKeyProvider,
     private val runtimeReadiness: AndroidLocationRuntimeReadiness,
+    private val currentSession: () -> UserAccountSession?,
 ) {
+    @Inject constructor(
+        clientFactory: AmapClientProvider,
+        amapApiKeyProvider: AmapApiKeyProvider,
+        runtimeReadiness: AndroidLocationRuntimeReadiness,
+        sessions: UserSessionRepository,
+    ) : this(clientFactory, amapApiKeyProvider, runtimeReadiness, { sessions.sessionSnapshot.value.accountSession })
+
     private class ContinuousClient(val client: AmapClientHandle, runtimeSnapshot: () -> Map<String, Any?>) {
         val active = AtomicBoolean(true)
         val requestId: String = UUID.randomUUID().toString()
@@ -63,6 +72,7 @@ class ContinuousAmapLocationManager @Inject constructor(
 
     // SDK lifecycle and owner state are confined to Main.immediate.
     private var continuousClient: ContinuousClient? = null
+    @Volatile private var collectionSession: UserAccountSession? = null
 
     companion object {
         /** 默认定位间隔（毫秒） */
@@ -77,13 +87,14 @@ class ContinuousAmapLocationManager @Inject constructor(
         private const val MAX_SDK_VERSION_LENGTH = 32
     }
 
-    private val serviceRequest = Mutex()
+    private val serviceRequestLock = Any()
+    private var serviceRequestSession: UserAccountSession? = null
     private val samples = MutableSharedFlow<LocationAcquisition>(replay = 1, extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var trackingOwner: String? = null
     private var samplingEnabled = true
     private var highRequested = false
-    private var ownerGeneration = 0L
+    @Volatile private var ownerGeneration = 0L
     private var samplingGeneration = 0L
     private var samplingStartedAt = 0L
     private var lastSourceProgressAt = 0L
@@ -91,7 +102,25 @@ class ContinuousAmapLocationManager @Inject constructor(
     private var lastEligibleSampleAt: Long? = null
     private var lastEligibleSourceAnchor: Long? = null
     @Volatile private var lastCallbackElapsed = 0L
-    fun latestEvent(): LocationAcquisition? = samples.replayCache.lastOrNull()
+    fun latestEvent(): LocationAcquisition? {
+        val session = collectionSession ?: return null
+        return samples.replayCache.lastOrNull()?.takeIf { session === currentSession() && session === collectionSession }
+    }
+
+    /** On Main, detach the old order before a new login can borrow its client or replay. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun selectSession(session: UserAccountSession?) {
+        if (currentSession() !== session) throw CancellationException("Location account changed")
+        if (collectionSession === session) return
+        ownerGeneration++
+        trackingOwner = null
+        samplingEnabled = true
+        highRequested = false
+        continuousClient?.let(::releaseContinuousClient)
+        samples.resetReplayCache()
+        resetSamplingHealth()
+        collectionSession = session
+    }
 
     /** 每次收集创建独立逻辑句柄；provider 隔离旧监听器并统一原生请求的生命周期。 */
     private fun initContinuousLocationClient(
@@ -156,26 +185,36 @@ class ContinuousAmapLocationManager @Inject constructor(
     }
 
     /** Exactly one reporting subscriber; foreground actions borrow the same live SDK stream. */
-    fun startContinuousLocation(owner: String, initiallyEnabled: Boolean = true): Flow<LocationAcquisition> = flow {
-        var generation = -1L
-        try {
-            withContext(Dispatchers.Main.immediate) {
-                if (trackingOwner != null && trackingOwner != owner) continuousClient?.let(::releaseContinuousClient)
-                generation = ++ownerGeneration
-                resetSamplingHealth()
-                trackingOwner = owner
-                samplingEnabled = initiallyEnabled
-            }
-            if (initiallyEnabled) ensureSampling()
-            else withContext(Dispatchers.Main.immediate) { pauseSampling() }
-            samples.collect { emit(it) }
-        } finally {
-            withContext(NonCancellable + Dispatchers.Main.immediate) {
-                if (trackingOwner == owner && ownerGeneration == generation) {
+    fun startContinuousLocation(
+        owner: String,
+        initiallyEnabled: Boolean = true,
+    ): Flow<LocationAcquisition> {
+        val session = currentSession()
+        return flow {
+            var generation = -1L
+            try {
+                withContext(Dispatchers.Main.immediate) {
+                    selectSession(session)
+                    if (trackingOwner != null && trackingOwner != owner) continuousClient?.let(::releaseContinuousClient)
+                    generation = ++ownerGeneration
                     resetSamplingHealth()
-                    trackingOwner = null
-                    samplingEnabled = true
-                    refreshOrRelease()
+                    trackingOwner = owner
+                    samplingEnabled = initiallyEnabled
+                }
+                if (initiallyEnabled) ensureSampling()
+                else withContext(Dispatchers.Main.immediate) { pauseSampling() }
+                samples.collect {
+                    if (ownerGeneration != generation) throw CancellationException("Location order replaced")
+                    if (collectionSession === currentSession()) emit(it)
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (trackingOwner == owner && ownerGeneration == generation) {
+                        resetSamplingHealth()
+                        trackingOwner = null
+                        samplingEnabled = true
+                        refreshOrRelease()
+                    }
                 }
             }
         }
@@ -187,10 +226,12 @@ class ContinuousAmapLocationManager @Inject constructor(
         if (trackingOwner != null && !samplingEnabled) return@withContext
         val owner = trackingOwner
         val generation = samplingGeneration
+        val session = collectionSession ?: return@withContext
         val keyResult = if (continuousClient == null) runCatching { amapApiKeyProvider.getAmapApiKey() } else null
         currentCoroutineContext().ensureActive()
         keyResult?.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         if (!shouldContinue()) return@withContext
+        if (session !== currentSession()) throw CancellationException("Location account changed")
         // Reading configuration may suspend; a pause or owner switch wins over the late key result.
         if (trackingOwner != owner || samplingGeneration != generation ||
             (trackingOwner != null && !samplingEnabled)) return@withContext
@@ -206,11 +247,12 @@ class ContinuousAmapLocationManager @Inject constructor(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun startContinuousClient(apiKey: String) {
         samples.resetReplayCache()
+        val session = checkNotNull(collectionSession)
         val request = initContinuousLocationClient(apiKey)
         val startedAt = SystemClock.elapsedRealtime()
         lastCallbackElapsed = startedAt
         val listener = AMapLocationListener { raw ->
-            if (!request.active.get()) return@AMapLocationListener
+            if (!request.active.get() || currentSession() !== session) return@AMapLocationListener
             // Count provider outputs before the shared flow can conflate a burst. Provider
             // lifecycle failures may be explicit error outputs; they are not native SDK fixes.
             request.callbackCount++
@@ -229,11 +271,13 @@ class ContinuousAmapLocationManager @Inject constructor(
             }
             val sample = raw.toSample(request.requestId)
             if (raw.errorCode == AMapLocation.LOCATION_SUCCESS) {
+                val sourceFloor = if (trackingOwner == null) session.firstSourceElapsedRealtime
+                    else maxOf(session.firstSourceElapsedRealtime, samplingStartedAt)
                 // Source liveness is not business eligibility: a trustworthy new fix with >200m
                 // accuracy proves SDK progress, but still cannot qualify for an action or upload.
                 val sourceRejection = LocationQuality.rejection(sample, sample.receivedAt, sample.receivedElapsedRealtime,
                     maxAgeMs = ServiceOrderLocationQuality.REPORTING_MAX_AGE_MS, maxAccuracyMeters = null, allowNormalTrust = true,
-                    notBeforeElapsedRealtime = samplingStartedAt.takeIf { trackingOwner != null })
+                    notBeforeElapsedRealtime = sourceFloor)
                 val source = LocationQuality.sampleElapsedRealtime(sample)
                 val advances = lastSourceAnchor?.let { source > it } ?: true
                 if (sourceRejection == null && advances) {
@@ -249,14 +293,17 @@ class ContinuousAmapLocationManager @Inject constructor(
                 }
                 val eligible = ServiceOrderLocationQuality.rejection(sample, sample.receivedAt, sample.receivedElapsedRealtime,
                     maxAgeMs = ServiceOrderLocationQuality.REPORTING_MAX_AGE_MS,
-                    notBeforeElapsedRealtime = samplingStartedAt.takeIf { trackingOwner != null }) == null
+                    notBeforeElapsedRealtime = sourceFloor) == null
                 if (eligible && (lastEligibleSourceAnchor?.let { source > it } ?: true)) {
                     lastEligibleSampleAt = sample.receivedElapsedRealtime
                     lastEligibleSourceAnchor = source
                 }
             }
-            val event = if (raw.errorCode == AMapLocation.LOCATION_SUCCESS) LocationAcquisition.Success(sample) else {
-                LocationAcquisition.Failure(locationFailure(raw.errorCode), sample)
+            val event = when {
+                raw.errorCode != AMapLocation.LOCATION_SUCCESS -> LocationAcquisition.Failure(locationFailure(raw.errorCode), sample)
+                !LocationQuality.hasSourceSince(sample, session.firstSourceElapsedRealtime) ->
+                    LocationAcquisition.Failure(LocationFailure.QUALITY)
+                else -> LocationAcquisition.Success(sample)
             }
             // Main.immediate consumers can finish the action and release this client inside tryEmit.
             // Settle this callback's diagnostics before that synchronous cleanup marks them finished.
@@ -334,6 +381,8 @@ class ContinuousAmapLocationManager @Inject constructor(
     suspend fun setSamplingEnabled(owner: String, enabled: Boolean) =
         withContext(Dispatchers.Main.immediate) {
             if (trackingOwner != owner || samplingEnabled == enabled) return@withContext
+            // A paused order can be registered while persisted login is still loading.
+            if (enabled && collectionSession == null) collectionSession = currentSession() ?: return@withContext
             samplingEnabled = enabled
             resetSamplingHealth()
             if (enabled) ensureSampling() else pauseSampling()
@@ -401,11 +450,16 @@ class ContinuousAmapLocationManager @Inject constructor(
     }
 
     suspend fun acquireServiceOrderLocation(): LocationAcquisition {
-        if (!serviceRequest.tryLock()) return LocationAcquisition.Failure(LocationFailure.BUSY)
+        val session = currentSession() ?: return LocationAcquisition.Failure(LocationFailure.UNAVAILABLE)
+        synchronized(serviceRequestLock) {
+            if (currentSession() !== session) throw CancellationException("Location account changed")
+            if (serviceRequestSession === session) return LocationAcquisition.Failure(LocationFailure.BUSY)
+            serviceRequestSession = session
+        }
         val actionId = UUID.randomUUID().toString()
         var evidence: LocationAcquisition.Failure? = null
         val startedAt = SystemClock.elapsedRealtime()
-        val notBeforeElapsedRealtime = (startedAt - ACTION_WARM_SAMPLE_TOLERANCE_MS).coerceAtLeast(0L)
+        val notBeforeElapsedRealtime = maxOf(startedAt - ACTION_WARM_SAMPLE_TOLERANCE_MS, session.firstSourceElapsedRealtime)
         val diagnosticUserId = runCatching { DiagnosticEventTracker.currentUserId() }.getOrDefault("0")
         var clientId: String? = null
         var warm = false
@@ -426,6 +480,7 @@ class ContinuousAmapLocationManager @Inject constructor(
         try {
             val acquired = withTimeoutOrNull(ACTION_TIMEOUT_MS) {
                 val (previousEvent, warmSample) = withContext(Dispatchers.Main.immediate) {
+                    selectSession(session)
                     val previous = latestEvent()
                     clientId = continuousClient?.requestId
                     observedSample = when (previous) {
@@ -441,7 +496,7 @@ class ContinuousAmapLocationManager @Inject constructor(
                             notBeforeElapsedRealtime = notBeforeElapsedRealtime,
                         )
                         warmRejection = rejection?.name
-                        continuousClient != null && rejection == null
+                        sample.requestId == clientId && rejection == null
                     }
                     if (warm == null) highRequested = true
                     previous to warm
@@ -460,6 +515,7 @@ class ContinuousAmapLocationManager @Inject constructor(
                 if (deadlineReached()) return@withTimeoutOrNull null
                 observedSample = observedSample?.takeIf { it.requestId == clientId }
                 samples.first { event ->
+                    if (currentSession() !== session) throw CancellationException("Location account changed")
                     // A late callback terminates waiting, but cannot replace in-budget evidence.
                     if (deadlineReached()) return@first true
                     // 旧回调只允许上面的合格热位置；旧失败或不合格点不作为新动作证据。
@@ -512,10 +568,12 @@ class ContinuousAmapLocationManager @Inject constructor(
         } finally {
             // Retain this client's state before standalone cleanup releases it. Cleanup can itself
             // resume after sleep, so settle the final deadline and outcome before logging/returning.
-            var closingSnapshot = runCatching { diagnosticSnapshot() }.getOrDefault(emptyMap())
+            var closingSnapshot = if (collectionSession === session)
+                runCatching { diagnosticSnapshot() }.getOrDefault(emptyMap()) else emptyMap()
             var cleanupErrorType: String? = null
             try {
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (collectionSession !== session) return@withContext
                     highRequested = false
                     try {
                         refreshOrRelease()
@@ -576,9 +634,12 @@ class ContinuousAmapLocationManager @Inject constructor(
                     )
                 }
 
-                serviceRequest.unlock()
+                synchronized(serviceRequestLock) {
+                    if (serviceRequestSession === session) serviceRequestSession = null
+                }
             }
         }
+        if (currentSession() !== session) throw CancellationException("Location account changed")
         return requireNotNull(outcome)
     }
 }

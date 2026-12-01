@@ -19,7 +19,9 @@ import com.ytone.longcare.features.location.core.AndroidLocationRuntimeReadiness
 import com.ytone.longcare.features.location.manager.AmapClientHandle
 import com.ytone.longcare.features.location.manager.AmapLocationClientFactory
 import com.ytone.longcare.features.location.manager.ContinuousAmapLocationManager
+import com.ytone.longcare.features.location.manager.SingleAmapLocationSource
 import com.ytone.longcare.model.LocationResult
+import com.ytone.longcare.model.UserAccountSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -237,6 +239,27 @@ class AmapContinuousRecoveryTest {
         assertClientActive(client)
     }
 
+    @Test fun switching_accounts_rejects_old_warm_and_replayed_sdk_samples() = withFixture {
+        val oldOrder = start("order-a")
+        val previous = nextClient()
+        val oldPoint = validLocation().apply { setLocationTickTime(SystemClock.elapsedRealtimeNanos()) }
+        previous.emitFromHandler(oldPoint)
+        assertEquals(oldPoint.locationTickTime / 1_000_000, successes.receive().sourceElapsedRealtime)
+
+        withContext(Dispatchers.Main) { account = UserAccountSession(1, 2, 4, SystemClock.elapsedRealtime()) }
+        val action = scope.async { manager.acquireServiceOrderLocation() }
+        val current = nextClient()
+        previous.assertReleased()
+        oldOrder.cancelAndJoin()
+        previous.emitFromHandler(validLocation())
+        current.emitFromHandler(oldPoint.apply { time = System.currentTimeMillis() })
+        assertNull(withTimeoutOrNull(150L) { action.await() })
+        val fresh = validLocation().apply { setLocationTickTime(SystemClock.elapsedRealtimeNanos()) }
+        current.emitFromHandler(fresh)
+        assertEquals(fresh.locationTickTime / 1_000_000, (action.await() as LocationAcquisition.Success).location.sourceElapsedRealtime)
+        current.assertReleased()
+    }
+
     @Test fun temporary_main_immediate_actions_complete_and_release_their_clients_from_handler_callbacks() = withFixture {
         val deniedAction = scope.async(Dispatchers.Main.immediate) { manager.acquireServiceOrderLocation() }
         val deniedClient = nextClient()
@@ -335,6 +358,47 @@ class AmapContinuousRecoveryTest {
         client.assertReleased()
     }
 
+    @Test fun single_photo_or_sales_request_retries_a_fix_from_before_login() = withFixture {
+        val loginTime = SystemClock.elapsedRealtime() - 100L
+        account = UserAccountSession(1, 2, 4, loginTime)
+        val request = scope.async { single.acquireCurrentLocation(account.firstSourceElapsedRealtime) }
+        val first = nextClient()
+        first.emitFromHandler(validLocation().apply {
+            locationType = AMapLocation.LOCATION_TYPE_SAME_REQ
+            setLocationUtcTime(time)
+            setLocationTickTime((loginTime - 500L) * 1_000_000L)
+        })
+        val retry = nextClient()
+        first.assertReleased()
+        assertFalse(request.isCompleted)
+        val fresh = validLocation().apply { setLocationTickTime(SystemClock.elapsedRealtimeNanos()) }
+        retry.emitFromHandler(fresh)
+        assertEquals(fresh.locationTickTime / 1_000_000L, (request.await() as LocationAcquisition.Success).location.sourceElapsedRealtime)
+        retry.assertReleased()
+    }
+
+    @Test fun reused_fix_with_recent_utc_and_missing_tick_waits_for_a_traceable_source() = withFixture {
+        val action = scope.async(Dispatchers.Main.immediate) { manager.acquireServiceOrderLocation() }
+        val client = nextClient()
+        val reused = validLocation().apply {
+            locationType = AMapLocation.LOCATION_TYPE_SAME_REQ
+            setLocationUtcTime(time)
+            setLocationTickTime(0L)
+        }
+        client.emitFromHandler(reused)
+        assertEquals(LocationAcquisition.Failure(LocationFailure.QUALITY), manager.latestEvent())
+        assertFalse(action.isCompleted)
+
+        val fresh = validLocation().apply {
+            locationType = AMapLocation.LOCATION_TYPE_SAME_REQ
+            setLocationUtcTime(time)
+            setLocationTickTime(SystemClock.elapsedRealtimeNanos())
+        }
+        client.emitFromHandler(fresh)
+        assertEquals(fresh.locationTickTime / 1_000_000L, (action.await() as LocationAcquisition.Success).location.sourceElapsedRealtime)
+        client.assertReleased()
+    }
+
     @Test fun unknown_source_ticks_keep_wall_clock_validation_until_a_valid_wall_time_arrives() = withFixture {
         val action = scope.async(Dispatchers.Main.immediate) { manager.acquireServiceOrderLocation() }
         val client = nextClient()
@@ -359,12 +423,14 @@ class AmapContinuousRecoveryTest {
     }
 
     private class Fixture {
+        @Volatile var account = UserAccountSession(1, 2, 3, 0L)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val clients = mutableListOf<FakeClient>()
         private val created = Channel<FakeClient>(Channel.UNLIMITED)
         val successes = Channel<LocationResult>(Channel.UNLIMITED)
         val acquisitions = Channel<LocationAcquisition>(Channel.UNLIMITED)
         val manager: ContinuousAmapLocationManager
+        val single: SingleAmapLocationSource
 
         init {
             // MainApplication disables CrashReportGateway delivery for Debug, including fake failures.
@@ -382,7 +448,8 @@ class AmapContinuousRecoveryTest {
             val keyProvider = object : AmapApiKeyProvider {
                 override suspend fun getAmapApiKey() = "offline-test-key"
             }
-            manager = ContinuousAmapLocationManager(factory, keyProvider, AndroidLocationRuntimeReadiness(context))
+            manager = ContinuousAmapLocationManager(factory, keyProvider, AndroidLocationRuntimeReadiness(context)) { account }
+            single = SingleAmapLocationSource(factory, keyProvider)
         }
 
         fun start(owner: String, initiallyEnabled: Boolean = true): Job = scope.launch {

@@ -93,7 +93,11 @@ class DefaultUserSessionRepository @Inject constructor(
 
     private suspend fun updateUserInternal(user: User, forceNewSession: Boolean = false) = mutationMutex.withLock {
         val changesSession = forceNewSession || !faceSession.matches(user)
-        if (changesSession) faceSession.beginChange(user)
+        val expected = SessionState.LoggedIn(user)
+        val previousLogin = if (changesSession) faceSession.beginChange(user, newLogin = forceNewSession) else null
+        var writeRequested = false
+        var committed = false
+        var outcomeUncertain = false
         try {
             appDataStore.edit { preferences ->
                 val previousUser = preferences[APP_USER_KEY]?.let { runCatching { User.ADAPTER.decode(it) }.getOrNull() }
@@ -103,11 +107,22 @@ class DefaultUserSessionRepository @Inject constructor(
                     DataStoreLocationRecoveryStore.clearLocationRecovery(preferences)
                 }
                 preferences[APP_USER_KEY] = user.encode()
+                writeRequested = true
             }
+            committed = true
             // Publishing also synchronizes diagnostics and restored session identity.
-            awaitSessionState(SessionState.LoggedIn(user))
+            awaitSessionState(expected)
+        } catch (cancelled: CancellationException) {
+            outcomeUncertain = writeRequested
+            throw cancelled
         } finally {
-            if (changesSession) faceSession.finishChange(sessionState.value.user)
+            if (changesSession) {
+                when {
+                    committed -> faceSession.finishPersistedChange(expected)
+                    outcomeUncertain -> faceSession.finishPersistedChange(expected, requireNewObservation = true)
+                    else -> faceSession.finishPersistedChange(previousLogin = previousLogin)
+                }
+            }
         }
     }
 
@@ -123,10 +138,11 @@ class DefaultUserSessionRepository @Inject constructor(
     }
 
     private suspend fun logoutLocked(expectedUser: User? = null): Long? {
-        faceSession.beginChange()
+        val previousLogin = faceSession.beginChange()
         var requestedClear = false
         var cleared = false
         var clearOutcomeUncertain = false
+        var durableReplacement: SessionState? = null
         try {
             appDataStore.edit { preferences ->
                 // Recheck durable credentials in the transaction as publication may previously fail.
@@ -134,7 +150,10 @@ class DefaultUserSessionRepository @Inject constructor(
                     val durable = preferences[APP_USER_KEY]?.let { runCatching { User.ADAPTER.decode(it) }.getOrNull() }
                     if (durable == null || durable.companyId != expectedUser.companyId ||
                         durable.accountId != expectedUser.accountId || durable.userId != expectedUser.userId ||
-                        durable.token != expectedUser.token) return@edit
+                        durable.token != expectedUser.token) {
+                        durableReplacement = durable?.let { SessionState.LoggedIn(it) } ?: SessionState.LoggedOut
+                        return@edit
+                    }
                 }
                 DataStoreLocationRecoveryStore.clearLocationRecovery(preferences)
                 preferences.remove(APP_USER_KEY)
@@ -149,7 +168,11 @@ class DefaultUserSessionRepository @Inject constructor(
             throw cancelled
         } finally {
             // Never restore old authentication after a durable clear whose flow publication failed.
-            faceSession.finishChange(if (cleared || clearOutcomeUncertain) null else sessionState.value.user)
+            if (cleared || clearOutcomeUncertain) {
+                faceSession.finishPersistedChange(SessionState.LoggedOut, requireNewObservation = !cleared)
+            } else {
+                faceSession.finishPersistedChange(durableReplacement, previousLogin)
+            }
         }
         return sessionSnapshot.value.generation.takeIf { cleared }
     }

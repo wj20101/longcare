@@ -28,10 +28,18 @@ object LocationQuality {
         else -> null
     }
 
-    /** 已通过时间校验的样本锚点；未知源时间只用接收时墙钟差推算，不能刷新旧点。 */
+    /** 优先使用源单调时间；缺少 tick 时只能用接收时的墙钟差估算年龄。 */
     fun sampleElapsedRealtime(sample: LocationResult): Long =
         if (sample.sourceElapsedRealtime > 0L) sample.sourceElapsedRealtime
         else sample.receivedElapsedRealtime - (sample.receivedAt - sample.locationTime)
+
+    fun hasSourceSince(sample: LocationResult, notBeforeElapsedRealtime: Long): Boolean {
+        // SAME_REQ (2) and FIX_CACHE (4) can replay an older fix. A wall-clock correction
+        // between that fix and receipt makes its UTC insufficient to establish a login boundary.
+        if (sample.sourceElapsedRealtime <= 0L &&
+            (sample.locationType == 2 || sample.locationType == 4 || sample.isLastLocation)) return false
+        return sampleElapsedRealtime(sample) >= notBeforeElapsedRealtime
+    }
 
     fun rejection(
         sample: LocationResult,
@@ -54,7 +62,7 @@ object LocationQuality {
         if (maxAgeMs != null && (ageAtReceipt > maxAgeMs || elapsedAge > maxAgeMs - ageAtReceipt)
         ) return Rejection.STALE
         // null 表示未指定起点；0 是有效的开机边界，仍须拒绝推算到开机前的旧点。
-        if (notBeforeElapsedRealtime != null && sampleElapsedRealtime(sample) < notBeforeElapsedRealtime)
+        if (notBeforeElapsedRealtime != null && !hasSourceSince(sample, notBeforeElapsedRealtime))
             return Rejection.ORDER
         if (!sample.accuracy.isFinite() || sample.accuracy <= 0f) return Rejection.ACCURACY
         if (sample.isMock) return Rejection.MOCK

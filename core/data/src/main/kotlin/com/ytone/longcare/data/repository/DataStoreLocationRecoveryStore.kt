@@ -11,6 +11,7 @@ import com.ytone.longcare.domain.location.LocationAccount
 import com.ytone.longcare.domain.location.LocationRecoveryRecord
 import com.ytone.longcare.domain.location.LocationRecoveryStore
 import com.ytone.longcare.model.User
+import com.ytone.longcare.model.UserAccountSession
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.first
 @Singleton
 class DataStoreLocationRecoveryStore @Inject constructor(
     @param:AppDataStore private val store: DataStore<Preferences>,
+    private val sessions: UserSessionTracker,
 ) : LocationRecoveryStore {
     override suspend fun read(): LocationRecoveryRecord? {
         val values = store.data.first()
@@ -29,21 +31,29 @@ class DataStoreLocationRecoveryStore @Inject constructor(
         return LocationRecoveryRecord(LocationAccount(company, account, user), order, owner)
     }
 
-    override suspend fun save(record: LocationRecoveryRecord) {
+    override suspend fun save(record: LocationRecoveryRecord, login: UserAccountSession) {
         require(record.orderId > 0 && record.sessionId.isNotBlank())
-        store.edit { values ->
-            // Match the durable account in the SAME transaction as the write, including logout races.
-            val user = values[APP_USER_KEY]?.let {
-                runCatching { User.ADAPTER.decode(it) }.getOrNull()
+        val snapshots = sessions.sessionSnapshot
+        // Wait outside edit so the login transaction can commit or roll back on the same store.
+        while (snapshots.first { it.isResolved }.accountSession === login) {
+            var accountPending = false
+            store.edit { values ->
+                val snapshot = snapshots.value
+                accountPending = !snapshot.isResolved
+                if (snapshot.accountSession !== login) return@edit
+                val user = values[APP_USER_KEY]?.let {
+                    runCatching { User.ADAPTER.decode(it) }.getOrNull()
+                }
+                if (user == null || LocationAccount(user.companyId, user.accountId, user.userId) != record.account) {
+                    return@edit
+                }
+                values[COMPANY] = record.account.companyId
+                values[ACCOUNT] = record.account.accountId
+                values[USER] = record.account.userId
+                values[ORDER] = record.orderId
+                values[SESSION] = record.sessionId
             }
-            if (user == null || LocationAccount(user.companyId, user.accountId, user.userId) != record.account) {
-                return@edit
-            }
-            values[COMPANY] = record.account.companyId
-            values[ACCOUNT] = record.account.accountId
-            values[USER] = record.account.userId
-            values[ORDER] = record.orderId
-            values[SESSION] = record.sessionId
+            if (!accountPending) return
         }
     }
 

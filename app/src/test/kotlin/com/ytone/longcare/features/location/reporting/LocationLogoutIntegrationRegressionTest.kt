@@ -8,6 +8,8 @@ import com.ytone.longcare.domain.repository.UserSessionRepository
 import com.ytone.longcare.features.location.manager.LocationTrackingManager
 import com.ytone.longcare.features.location.session.LocationSessionLifecycleObserver
 import com.ytone.longcare.model.User
+import com.ytone.longcare.model.UserAccountSession
+import com.ytone.longcare.model.UserSessionSnapshot
 import com.ytone.longcare.model.result.ApiResult
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -26,10 +28,10 @@ import org.junit.Test
 class LocationLogoutIntegrationRegressionTest {
     @Test
     fun `restored login state is delegated but never resumes a location session`() = runTest {
-        val restored = SessionState.LoggedIn(User(companyId = 1, accountId = 2, userId = 7))
-        val sessionFlow = MutableStateFlow<SessionState>(restored)
+        val restored = UserSessionSnapshot(1L, null, UserAccountSession(1, 2, 7, 0L))
+        val sessionFlow = MutableStateFlow(restored)
         val sessionRepository = mockk<UserSessionRepository>()
-        every { sessionRepository.sessionState } returns sessionFlow
+        every { sessionRepository.sessionSnapshot } returns sessionFlow
         val locationManager = mockk<LocationTrackingManager>(relaxed = true)
 
         LocationSessionLifecycleObserver(
@@ -44,12 +46,11 @@ class LocationLogoutIntegrationRegressionTest {
     }
 
     @Test
-    fun `switching account stops active process location`() = runTest {
-        val sessionFlow = MutableStateFlow<SessionState>(
-            SessionState.LoggedIn(User(companyId = 1, accountId = 2, userId = 7)),
-        )
+    fun `same user relogin is delegated even if logout and login are conflated`() = runTest {
+        val user = User(companyId = 1, accountId = 2, userId = 7)
+        val sessionFlow = MutableStateFlow(UserSessionSnapshot(1L, user, UserAccountSession(1, 2, 7, 0L)))
         val sessionRepository = mockk<UserSessionRepository>()
-        every { sessionRepository.sessionState } returns sessionFlow
+        every { sessionRepository.sessionSnapshot } returns sessionFlow
         val locationManager = mockk<LocationTrackingManager>(relaxed = true)
         LocationSessionLifecycleObserver(
             applicationScope = backgroundScope,
@@ -58,9 +59,8 @@ class LocationLogoutIntegrationRegressionTest {
         ).start()
         runCurrent()
 
-        val switched = SessionState.LoggedIn(
-            User(companyId = 1, accountId = 3, userId = 8),
-        )
+        sessionFlow.value = UserSessionSnapshot(2L, null)
+        val switched = UserSessionSnapshot(3L, user, UserAccountSession(1, 2, 7, 1_000L))
         sessionFlow.value = switched
         runCurrent()
 
@@ -71,10 +71,16 @@ class LocationLogoutIntegrationRegressionTest {
     @Test
     fun `manual logout stops process location without scheduling recovery work`() = runTest {
         val user = User(companyId = 1, accountId = 2, userId = 7, token = "token")
-        val sessionFlow = MutableStateFlow<SessionState>(SessionState.LoggedIn(user))
+        val sessionFlow = MutableStateFlow(UserSessionSnapshot(1L, user, UserAccountSession(1, 2, 7, 0L)))
+        val loggedOut = UserSessionSnapshot(2L, null)
+        val states = MutableStateFlow<SessionState>(SessionState.LoggedIn(user))
         val sessionRepository = mockk<UserSessionRepository>()
-        every { sessionRepository.sessionState } returns sessionFlow
-        coEvery { sessionRepository.logout() } coAnswers { sessionFlow.value = SessionState.LoggedOut }
+        every { sessionRepository.sessionState } returns states
+        every { sessionRepository.sessionSnapshot } returns sessionFlow
+        coEvery { sessionRepository.logout() } coAnswers {
+            sessionFlow.value = loggedOut
+            states.value = SessionState.LoggedOut
+        }
 
         val locationManager = mockk<LocationTrackingManager>(relaxed = true)
         val observer = LocationSessionLifecycleObserver(
@@ -92,7 +98,7 @@ class LocationLogoutIntegrationRegressionTest {
         ProfileRepositoryImpl(api, sessionRepository, cleaner).logout()
         runCurrent()
 
-        verify(exactly = 1) { locationManager.onSessionStateChanged(SessionState.LoggedOut) }
+        verify(exactly = 1) { locationManager.onSessionStateChanged(loggedOut) }
         coVerify(exactly = 1) { sessionRepository.logout() }
     }
 }

@@ -22,7 +22,7 @@ class NfcBindingCacheTest {
     private val bound = unbound.copy(userInfo = UserInfoM(lng = "121.0", lat = "31.0"))
     private lateinit var details: UnifiedOrderRepository
     private lateinit var orders: OrderRepositoryImpl
-    private val session = UserSessionTracker()
+    private val session = UserSessionTracker { 0L }
     private var server = unbound
 
     @Before fun setup() {

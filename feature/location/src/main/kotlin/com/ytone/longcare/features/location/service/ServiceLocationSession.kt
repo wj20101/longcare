@@ -44,7 +44,7 @@ internal class ServiceLocationSession(
     private val onUploadResult: (ApiResult<Unit>) -> Unit = {},
     private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
     private val diagnostics: LocationReportingDiagnostics = LocationReportingDiagnostics(
-        session.orderId, session.owner, session.account.userId.toString(), elapsedRealtime,
+        session.orderId, session.owner, session.login.userId.toString(), elapsedRealtime,
     ),
 ) {
     private data class AuthorizedSample(val location: LocationResult, val authorizationVersion: Long)
@@ -96,7 +96,7 @@ internal class ServiceLocationSession(
                         LocationEventTracker.trackError(LocationEventTracker.EventType.REPORTING_TASK_ERROR,
                             extras = mapOf("orderId" to session.orderId, "sessionId" to session.owner,
                                 "stage" to "upload_result_observer", "observerErrorType" to error.javaClass.simpleName),
-                            userId = session.account.userId.toString())
+                            userId = session.login.userId.toString())
                     }
                 }
             }

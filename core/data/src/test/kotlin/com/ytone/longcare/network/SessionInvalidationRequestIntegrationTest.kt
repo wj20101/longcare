@@ -41,7 +41,7 @@ class SessionInvalidationRequestIntegrationTest {
                 override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
                     transform(values.value).also { values.value = it }
             }
-            val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker())
+            val repository = DefaultUserSessionRepository(store, backgroundScope, UserSessionTracker { 0L })
             repository.login(initial)
             val handler = DefaultSessionInvalidationHandler(repository, backgroundScope)
             val dispatched = CompletableDeferred<Unit>()

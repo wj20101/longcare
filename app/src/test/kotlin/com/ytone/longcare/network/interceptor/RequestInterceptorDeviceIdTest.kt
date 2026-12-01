@@ -5,6 +5,7 @@ import com.ytone.longcare.common.utils.PrivacyConsentManager
 import com.ytone.longcare.domain.repository.SessionState
 import com.ytone.longcare.domain.repository.UserSessionRepository
 import com.ytone.longcare.model.User
+import com.ytone.longcare.model.UserAccountSession
 import com.ytone.longcare.model.UserSessionSnapshot
 import com.ytone.longcare.common.network.RequestSessionGeneration
 import io.mockk.every
@@ -22,6 +23,8 @@ import okhttp3.Response
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
+import java.io.IOException
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -119,6 +122,25 @@ class RequestInterceptorDeviceIdTest {
         assertEquals(first.companyId, header.getInt("companyId"))
         assertEquals(first.userIdentity, header.getInt("userIdentity"))
         assertEquals(first.token, header.getString("token"))
+    }
+
+    @Test
+    fun `queued position uses refreshed credentials only within its original login`() {
+        every { consentManager.isPrivacyConsented } returns false
+        val login = UserAccountSession(1, 2, 3, 100L)
+        val user = User(companyId = 1, accountId = 2, userId = 3, token = "refreshed")
+        val snapshots = MutableStateFlow(UserSessionSnapshot(2L, user, login))
+        every { userSessionRepository.sessionSnapshot } returns snapshots
+        val request = Request.Builder().url("https://api.example.com/V1/Service/AddPostion")
+            .tag(UserAccountSession::class.java, login).build()
+
+        assertEquals(2L, executeRequest(request).tag(RequestSessionGeneration::class.java)?.value)
+        assertEquals(user.token, JSONObject(String(capturedHeaderJson.captured)).getString("token"))
+        snapshots.value = UserSessionSnapshot(3L, null, login)
+        assertThrows(IOException::class.java) { executeRequest(request) }
+        snapshots.value = UserSessionSnapshot(4L, user, UserAccountSession(1, 2, 3, 100L))
+        assertThrows(IOException::class.java) { executeRequest(request) }
+        verify(exactly = 1) { cryptoProvider.encryptRsaToHex(any(), any()) }
     }
 
     @Test

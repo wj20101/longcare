@@ -3,18 +3,18 @@ package com.ytone.longcare.features.location.service
 import android.app.Application
 import android.content.Intent
 import com.ytone.longcare.common.utils.KLogger
-import com.ytone.longcare.domain.location.LocationAccount
 import com.ytone.longcare.domain.location.LocationAcquisition
 import com.ytone.longcare.domain.location.LocationRecoveryRecord
 import com.ytone.longcare.domain.location.LocationRecoveryStore
 import com.ytone.longcare.domain.order.OrderRepository
-import com.ytone.longcare.domain.repository.SessionState
+import com.ytone.longcare.domain.location.locationAccount
 import com.ytone.longcare.features.location.core.LocationForegroundServiceController
 import com.ytone.longcare.features.location.core.LocationKeepAliveManager
 import com.ytone.longcare.features.location.reporting.LocationReportingManager
 import com.ytone.longcare.features.location.reporting.LocationReportingStatus
 import com.ytone.longcare.model.LocationResult
-import com.ytone.longcare.model.User
+import com.ytone.longcare.model.UserAccountSession
+import com.ytone.longcare.model.UserSessionSnapshot
 import com.ytone.longcare.model.result.ApiResult
 import io.mockk.*
 import kotlinx.coroutines.*
@@ -39,6 +39,8 @@ class LocationTrackingServiceRecoveryRaceTest {
     private val keepAlive = LocationKeepAliveManager(controller)
     private val orders = mockk<OrderRepository>()
     private val store = mockk<LocationRecoveryStore>(relaxed = true)
+    private val login = UserAccountSession(1, 2, 3, 0L)
+    private val snapshots = MutableStateFlow(UserSessionSnapshot(1L, null, login))
     private var owner = ""
     private var generation = 0L
 
@@ -62,9 +64,68 @@ class LocationTrackingServiceRecoveryRaceTest {
 
     @Test fun `late failed bootstrap cannot stop a new visible session`() = assertLateBootstrap(true)
 
+    @Test fun `empty sticky start can finish while login storage is unresolved`() = runTest {
+        snapshots.value = UserSessionSnapshot.Unresolved
+        val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
+        val service = service(manager)
+        try {
+            service.onStartCommand(null, 0, 1)
+            runCurrent()
+            assertTrue(shadowOf(service).isStoppedBySelf)
+            coVerify(exactly = 0) { store.clear(any()) }
+            coVerify(exactly = 0) { orders.getOrderState(any()) }
+        } finally {
+            service.onDestroy()
+        }
+    }
+
+    @Test fun `sticky start rechecks a nonempty record once cold login resolves`() = runTest {
+        snapshots.value = UserSessionSnapshot.Unresolved
+        val record = LocationRecoveryRecord(login.locationAccount(), 10, "cold-owner")
+        coEvery { store.read() } returns record
+        val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
+        val service = service(manager)
+        every { service.runtimeReadiness.hasLocationPermission() } returns true
+        try {
+            service.onStartCommand(null, 0, 1)
+            runCurrent()
+            coVerify(exactly = 0) { orders.getOrderState(any()) }
+            coVerify(exactly = 0) { store.clear(any()) }
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            snapshots.value = UserSessionSnapshot(1L, null, login)
+            runCurrent()
+            coVerify(exactly = 1) { orders.getOrderState(10) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
+        } finally {
+            manager.stopReporting()
+            service.onDestroy()
+        }
+    }
+
+    @Test fun `same account relogin during sticky storage read cannot adopt the earlier order`() = runTest {
+        val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
+        val result = CompletableDeferred<LocationRecoveryRecord?>()
+        coEvery { store.read() } coAnswers { result.await() }
+        val service = service(manager)
+        every { service.runtimeReadiness.hasLocationPermission() } returns true
+        try {
+            service.onStartCommand(null, 0, 1)
+            runCurrent()
+            coVerify(exactly = 1) { store.read() }
+            snapshots.value = UserSessionSnapshot(2L, null, UserAccountSession(1, 2, 3, 1_000L))
+            result.complete(LocationRecoveryRecord(login.locationAccount(), 10, "old-owner"))
+            runCurrent()
+            coVerify(exactly = 0) { orders.getOrderState(any()) }
+            coVerify(exactly = 0) { store.clear(any()) }
+            assertTrue(shadowOf(service).isStoppedBySelf)
+        } finally {
+            service.onDestroy()
+        }
+    }
+
     @Test fun `failed native startup exposes interruption and allows visible retry before destruction`() = runTest {
         val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
-        manager.setAccount(LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         runCurrent()
         val service = service(manager)
         // Consent can change after startForegroundService was accepted but before Service startup.
@@ -92,7 +153,7 @@ class LocationTrackingServiceRecoveryRaceTest {
 
     @Test fun `silently ignored foreground promotion blocks SDK and releases acceptance for visible retry`() = runTest {
         val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
-        manager.setAccount(LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         runCurrent()
         val service = service(manager)
         every { service.foregroundStateVerifier.isForeground(service, any()) } returns false
@@ -107,7 +168,7 @@ class LocationTrackingServiceRecoveryRaceTest {
             verify(exactly = 0) {
                 service.continuousAmapLocationManager.startContinuousLocation(any(), any())
             }
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
 
             verify(exactly = 1) { controller.start(any(), any(), 10) }
             // A new dispatch before onDestroy proves cleanup released the rejected acceptance.
@@ -143,21 +204,20 @@ class LocationTrackingServiceRecoveryRaceTest {
 
     @Test fun `delayed account observer cannot rebind an old order before SDK collection starts`() = runTest {
         val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
-        manager.setAccount(LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         runCurrent()
         manager.prepareOrderStart(10)
         manager.onOrderStarted(10)
         val service = service(manager)
         // The repository has changed account, but its application-scope observer has not run yet.
-        val users = MutableStateFlow<SessionState>(SessionState.LoggedIn(User(companyId = 1, accountId = 2, userId = 4)))
-        every { service.userSessionRepository.sessionState } returns users
+        snapshots.value = UserSessionSnapshot(2L, null, UserAccountSession(1, 2, 4, 0L))
         try {
             service.onStartCommand(startIntent(10), 0, 1)
             runCurrent()
             assertEquals(LocationReportingStatus.INTERRUPTED, manager.status.value)
 
             verify(exactly = 0) { service.continuousAmapLocationManager.startContinuousLocation(any(), any()) }
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
         } finally {
             manager.stopReporting()
             service.onDestroy()
@@ -167,18 +227,16 @@ class LocationTrackingServiceRecoveryRaceTest {
 
     @Test fun `account change before a callback blocks upload even before observer cancellation`() = runTest {
         val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
-        manager.setAccount(LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         runCurrent()
         manager.prepareOrderStart(10)
         manager.onOrderStarted(10)
         val service = service(manager)
-        val users = MutableStateFlow<SessionState>(SessionState.LoggedIn(User(companyId = 1, accountId = 2, userId = 3)))
-        every { service.userSessionRepository.sessionState } returns users
         every { service.runtimeReadiness.hasLocationPermission() } returns true
         every { service.runtimeReadiness.isLocationServiceEnabled() } returns true
         every { service.locationClock.currentTimeMillis() } returns 1_000_000L
         every { service.locationClock.elapsedRealtime() } returns 10_000L
-        coEvery { service.locationRepository.addPosition(any(), any(), any()) } returns ApiResult.Success(Unit)
+        coEvery { service.locationRepository.addPosition(any(), any(), any(), any()) } returns ApiResult.Success(Unit)
         var collecting = false
         var delivered = false
         val callback = CompletableDeferred<Unit>()
@@ -195,12 +253,12 @@ class LocationTrackingServiceRecoveryRaceTest {
             service.onStartCommand(startIntent(10), 0, 1)
             runCurrent()
             assertTrue(collecting)
-            users.value = SessionState.LoggedIn(User(companyId = 1, accountId = 2, userId = 4))
+            snapshots.value = UserSessionSnapshot(2L, null, UserAccountSession(1, 2, 4, 0L))
             callback.complete(Unit)
             runCurrent()
             assertTrue(delivered)
 
-            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any()) }
+            coVerify(exactly = 0) { service.locationRepository.addPosition(any(), any(), any(), any()) }
         } finally {
             callback.complete(Unit)
             manager.stopReporting()
@@ -211,7 +269,7 @@ class LocationTrackingServiceRecoveryRaceTest {
 
     private fun assertLateBootstrap(fails: Boolean) = runTest {
         val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
-        manager.setAccount(LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         runCurrent()
         var readEntered = false
         var readJob: Job? = null
@@ -248,7 +306,7 @@ class LocationTrackingServiceRecoveryRaceTest {
 
     @Test fun `task removal invalidates immediately and delayed storage clear cannot stop new order`() = runTest {
         val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
-        manager.setAccount(LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         runCurrent()
         val clearFinished = CompletableDeferred<Unit>()
         coEvery { store.clear(any()) } coAnswers { clearFinished.await() }
@@ -278,7 +336,7 @@ class LocationTrackingServiceRecoveryRaceTest {
 
     @Test fun `empty bootstrap stops an unclaimed service even when a destroyed session still wants recovery`() = runTest {
         val manager = LocationReportingManager(keepAlive, orders, backgroundScope, store)
-        manager.setAccount(LocationAccount(1, 2, 3))
+        manager.setAccount(login)
         runCurrent()
         val previous = service(manager)
         manager.prepareOrderStart(10)
@@ -316,7 +374,7 @@ class LocationTrackingServiceRecoveryRaceTest {
             locationRepository = mockk(relaxed = true)
             locationClock = mockk(relaxed = true)
             recoveryStore = store
-            userSessionRepository = mockk(relaxed = true)
+            userSessionRepository = mockk { every { sessionSnapshot } returns snapshots }
             runtimeReadiness = mockk(relaxed = true)
             foregroundStateVerifier = mockk { every { isForeground(any(), any()) } returns true }
             privacyConsentManager = mockk {

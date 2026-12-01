@@ -53,7 +53,7 @@ class UnifiedOrderRepositoryTest {
         localStateDao = mockk(relaxed = true)
         runtimeConfigProvider = mockk(relaxed = true)
         every { runtimeConfigProvider.isDebug } returns false
-        session = UserSessionTracker().apply { observe(User(userId = 1, token = "first")) }
+        session = UserSessionTracker { 0L }.apply { observe(User(userId = 1, token = "first")) }
         
         repository = UnifiedOrderRepository(
             apiService = apiService,

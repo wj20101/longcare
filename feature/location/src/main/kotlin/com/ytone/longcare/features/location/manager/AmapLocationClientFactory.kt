@@ -89,6 +89,7 @@ internal fun newAmapLocationOption() = AMapLocationClientOption().apply {
 internal fun AMapLocation.toSample(requestId: String): LocationResult {
     val receivedAt = System.currentTimeMillis()
     val receivedElapsedRealtime = SystemClock.elapsedRealtime()
+    val sourceElapsedRealtime = TimeUnit.NANOSECONDS.toMillis(locationTickTime.coerceAtLeast(0L))
     return LocationResult(
         latitude = latitude,
         longitude = longitude,
@@ -101,13 +102,14 @@ internal fun AMapLocation.toSample(requestId: String): LocationResult {
         // 其他来源保留 SDK 处理后的 time，尤其不能绕过 GPS 时间校正。
         locationTime = when (locationType) {
             AMapLocation.LOCATION_TYPE_SAME_REQ,
-            AMapLocation.LOCATION_TYPE_FIX_CACHE -> locationUtcTime.takeIf { it > 0L } ?: time
+            AMapLocation.LOCATION_TYPE_FIX_CACHE -> locationUtcTime.takeIf { it > 0L }
+                ?: time.takeIf { sourceElapsedRealtime > 0L } ?: 0L
             else -> time
         },
         receivedAt = receivedAt,
         receivedElapsedRealtime = receivedElapsedRealtime,
         // SDK tick 使用开机后的纳秒时间；0 表示来源时钟未知，不能用接收时钟伪造新点。
-        sourceElapsedRealtime = TimeUnit.NANOSECONDS.toMillis(locationTickTime.coerceAtLeast(0L)),
+        sourceElapsedRealtime = sourceElapsedRealtime,
         isMock = isMock,
         isLastLocation = isFixLastLocation,
         errorCode = errorCode,

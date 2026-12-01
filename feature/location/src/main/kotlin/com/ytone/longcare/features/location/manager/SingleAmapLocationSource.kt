@@ -35,18 +35,19 @@ class SingleAmapLocationSource @Inject constructor(
         httpTimeOut = remainingMs.coerceIn(1_000L, SingleLocationRequest.TIMEOUT_MS)
     }
 
-    suspend fun acquireCurrentLocation(): LocationAcquisition {
+    suspend fun acquireCurrentLocation(notBeforeElapsedRealtime: Long): LocationAcquisition {
         val requestId = UUID.randomUUID().toString()
         return singleRequest.acquire(retryIf = { failure ->
             failure.location?.isMock != true &&
                 failure.location?.errorCode != AMapLocation.ERROR_CODE_FAILURE_SIMULATION_LOCATION &&
                 failure.reason == LocationFailure.QUALITY
-        }) { _, deadline -> getIsolatedLocation(deadline, requestId) }
+        }) { _, deadline -> getIsolatedLocation(deadline, requestId, notBeforeElapsedRealtime) }
     }
 
     private suspend fun getIsolatedLocation(
         deadlineElapsedRealtime: Long,
         requestId: String,
+        notBeforeElapsedRealtime: Long,
     ): LocationAcquisition = withContext(Dispatchers.Main.immediate) {
         fun deadlineReached() = SystemClock.elapsedRealtime() >= deadlineElapsedRealtime
         if (deadlineReached()) return@withContext LocationAcquisition.Failure(LocationFailure.TIMEOUT)
@@ -71,11 +72,12 @@ class SingleAmapLocationSource @Inject constructor(
                             LocationAcquisition.Failure(LocationFailure.TIMEOUT)
                         } else if (location != null && location.errorCode == AMapLocation.LOCATION_SUCCESS) {
                             val sample = location.toSample(requestId)
-                            val rejection = LocationQuality.rejection(sample, System.currentTimeMillis(), SystemClock.elapsedRealtime())
-                            if (rejection == null) {
-                                LocationAcquisition.Success(sample)
-                            } else {
-                                LocationAcquisition.Failure(LocationFailure.QUALITY, sample)
+                            when {
+                                !LocationQuality.hasSourceSince(sample, notBeforeElapsedRealtime) ->
+                                    LocationAcquisition.Failure(LocationFailure.QUALITY)
+                                LocationQuality.rejection(sample, System.currentTimeMillis(), SystemClock.elapsedRealtime()) == null ->
+                                    LocationAcquisition.Success(sample)
+                                else -> LocationAcquisition.Failure(LocationFailure.QUALITY, sample)
                             }
                         } else {
                             LocationAcquisition.Failure(locationFailure(location?.errorCode), location?.toSample(requestId))
