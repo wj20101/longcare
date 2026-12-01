@@ -14,7 +14,7 @@
 | `minSdk` | 24 | `constants.gradle.kts` |
 | JDK / JVM toolchain | 21 | `constants.gradle.kts`、约定插件 |
 | Gradle Wrapper | 9.9.0 | `gradle/wrapper/gradle-wrapper.properties` |
-| Android Gradle Plugin | 9.5.1 | `gradle/libs.versions.toml` |
+| Android Gradle Plugin | 9.5.3 | `gradle/libs.versions.toml` |
 | Kotlin | 2.4.21 | `gradle/libs.versions.toml` |
 | KSP | 2.3.12 | `gradle/libs.versions.toml` |
 
