@@ -9,14 +9,14 @@
 | 项目 | 当前值 | 事实来源 |
 |---|---:|---|
 | Application ID | `com.ytone.longcare` | app/build.gradle.kts |
-| `compileSdk` | 37 | `constants.gradle.kts` |
+| `compileSdk` | 37.1 | `constants.gradle.kts` |
 | `targetSdk` | 36 | `constants.gradle.kts` |
 | `minSdk` | 24 | `constants.gradle.kts` |
 | JDK / JVM toolchain | 21 | `constants.gradle.kts`、约定插件 |
 | Gradle Wrapper | 9.9.0 | `gradle/wrapper/gradle-wrapper.properties` |
-| Android Gradle Plugin | 9.5.1 | `gradle/libs.versions.toml` |
+| Android Gradle Plugin | 9.5.3 | `gradle/libs.versions.toml` |
 | Kotlin | 2.4.21 | `gradle/libs.versions.toml` |
-| KSP | 2.3.12 | `gradle/libs.versions.toml` |
+| KSP | 2.3.14 | `gradle/libs.versions.toml` |
 
 AGP 与 Gradle 按稳定版兼容组合一起核验。升级 Gradle 时使用 `wrapper` 任务同步
 JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SHA-256；不要只改下载地址。
@@ -28,7 +28,7 @@ JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SH
 
 | 领域 | 组件 | 版本 |
 |---|---|---:|
-| UI | Jetpack Compose BOM | 2026.09.00 |
+| UI | Jetpack Compose BOM | 2026.11.01 |
 | UI | Material 3 / Adaptive Navigation Suite | 由 Compose BOM 管理 |
 | Navigation | Navigation 3 runtime / ui | 1.2.0 |
 | Navigation state | Lifecycle ViewModel Navigation 3 decorator | 2.11.0 |
@@ -43,7 +43,7 @@ JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SH
 | Network | Retrofit / OkHttp | 3.0.0 / [5.5.1](https://lysine.dev/okhttp/changelogs/changelog/#version-551) |
 | Network I/O | Okio | 3.18.2 |
 | WebView | AndroidX WebKit（渲染进程异常保护；关闭接口直接注册 NativeBridge） | [1.18.0](https://developer.android.com/jetpack/androidx/releases/webkit#1.18.0) |
-| Serialization | Moshi / kotlinx.serialization | 1.15.2 / [1.12.0](https://github.com/Kotlin/kotlinx.serialization/releases/tag/v1.12.0) |
+| Serialization | Moshi / kotlinx.serialization | 1.15.2 / [1.13.0](https://github.com/Kotlin/kotlinx.serialization/releases/tag/v1.13.0) |
 | Images | Coil | 3.6.3 |
 | Async | kotlinx.coroutines | 1.11.0 |
 | Location | AMap Location | 11.3.101 |
