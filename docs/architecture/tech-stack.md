@@ -16,7 +16,7 @@
 | Gradle Wrapper | 9.9.0 | `gradle/wrapper/gradle-wrapper.properties` |
 | Android Gradle Plugin | 9.5.3 | `gradle/libs.versions.toml` |
 | Kotlin | 2.4.21 | `gradle/libs.versions.toml` |
-| KSP | 2.3.12 | `gradle/libs.versions.toml` |
+| KSP | 2.3.14 | `gradle/libs.versions.toml` |
 
 AGP 与 Gradle 按稳定版兼容组合一起核验。升级 Gradle 时使用 `wrapper` 任务同步
 JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SHA-256；不要只改下载地址。
