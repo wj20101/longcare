@@ -40,14 +40,17 @@ import com.ytone.longcare.R
 internal fun AppUpdateDialogContent(
     appVersionModel: AppVersionModel,
     isDownloading: Boolean,
+    readyToInstall: Boolean,
     downloadProgress: Int,
     errorMessage: String?,
     onDismiss: () -> Unit,
-    onStartDownload: () -> Unit,
+    onUpdate: () -> Unit,
     onCancelDownload: () -> Unit,
-    onClearError: () -> Unit
 ) {
     val canDismiss = appVersionModel.upType != 2 && !isDownloading
+    val code = appVersionModel.versionCode
+    val name = appVersionModel.versionName
+    val displayedVersion = if (name.isNullOrBlank()) code.toString() else "$name ($code)"
 
     Dialog(
         onDismissRequest = { if (canDismiss) onDismiss() },
@@ -115,12 +118,12 @@ internal fun AppUpdateDialogContent(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = stringResource(R.string.update_version, appVersionModel.versionName),
+                        text = stringResource(R.string.update_version, displayedVersion),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = stringResource(R.string.update_platform, appVersionModel.platform),
+                        text = stringResource(R.string.update_platform, "Android"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -148,7 +151,7 @@ internal fun AppUpdateDialogContent(
                         .padding(12.dp)
                 ) {
                     Text(
-                        text = appVersionModel.remarks,
+                        text = appVersionModel.remarks.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -173,12 +176,10 @@ internal fun AppUpdateDialogContent(
                 AppUpdateDialogActions(
                     appVersionModel = appVersionModel,
                     isDownloading = isDownloading,
+                    readyToInstall = readyToInstall,
                     downloadProgress = downloadProgress,
                     onDismiss = onDismiss,
-                    onStartDownload = {
-                        onClearError()
-                        onStartDownload()
-                    },
+                    onUpdate = onUpdate,
                     onCancelDownload = onCancelDownload
                 )
             }

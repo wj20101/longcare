@@ -47,7 +47,8 @@ class MainViewModelUpdateTest {
     private val device = mockk<DeviceUtils>()
     private val sessionState = MutableStateFlow<SessionState>(SessionState.LoggedOut)
     private val stores = mutableListOf<ViewModelStore>()
-    private val update = AppVersionModel(versionCode = 82, versionName = "1.0.7", platform = "android")
+    private val update = AppVersionModel(versionCode = 82, versionName = "1.0.7",
+        platform = "android", downUrl = "https://updates.example.test/download?id=82")
 
     @Before fun setUp() {
         every { sessions.sessionState } returns sessionState
@@ -103,6 +104,38 @@ class MainViewModelUpdateTest {
     @Test fun `equal or older codes do not prompt even with a different version name`() = runTest {
         for (code in listOf(80, 81)) {
             coEvery { system.checkVersion() } returns ApiResult.Success(update.copy(versionCode = code, versionName = "9.0.0"))
+            val model = model()
+            model.checkForUpdateOnStartup()
+            runCurrent()
+            assertNull(model.appVersionModel.value)
+        }
+    }
+
+    @Test fun `package lookup failure cannot force the installed version to update itself`() = runTest {
+        every { device.getAppVersionCode() } returns -1L
+        for (code in listOf(BuildConfig.VERSION_CODE, BuildConfig.VERSION_CODE + 1)) {
+            coEvery { system.checkVersion() } returns ApiResult.Success(update.copy(versionCode = code, upType = 2))
+            val model = model()
+            model.checkForUpdateOnStartup()
+            runCurrent()
+            assertEquals(code > BuildConfig.VERSION_CODE, model.appVersionModel.value != null)
+        }
+    }
+
+    @Test fun `optional platform and display fields cannot hide a higher Android version`() = runTest {
+        for (platform in listOf(null, "", "  ", " Android ")) {
+            val version = update.copy(platform = platform, versionName = null, remarks = null)
+            coEvery { system.checkVersion() } returns ApiResult.Success(version)
+            val model = model()
+            model.checkForUpdateOnStartup()
+            runCurrent()
+            assertEquals(version, model.appVersionModel.value)
+        }
+    }
+
+    @Test fun `an unusable download link cannot put the app behind a mandatory dialog`() = runTest {
+        for (url in listOf(null, " ", "http://example.test/app.apk", "/missing")) {
+            coEvery { system.checkVersion() } returns ApiResult.Success(update.copy(upType = 2, downUrl = url))
             val model = model()
             model.checkForUpdateOnStartup()
             runCurrent()

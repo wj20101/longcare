@@ -18,29 +18,29 @@ data class AppVersionModel(
      * 版本名
      */
     @param:Json(name = "versionName")
-    val versionName: String = "",
+    val versionName: String? = null,
 
     /**
      * 更新类型 1普通 2强制
      */
     @param:Json(name = "upType")
-    val upType: Int = 1,
+    val upType: Int? = 1,
 
     /**
      * 更新说明
      */
     @param:Json(name = "remarks")
-    val remarks: String = "",
+    val remarks: String? = null,
 
     /**
      * 更新平台ios或android
      */
     @param:Json(name = "platform")
-    val platform: String = "",
+    val platform: String? = null,
 
     /**
      * 下载地址
      */
     @param:Json(name = "downUrl")
-    val downUrl: String = ""
+    val downUrl: String? = null
 )

@@ -19,6 +19,7 @@ import io.mockk.unmockkObject
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
@@ -48,6 +49,7 @@ class DownloadWorkerTest {
     private lateinit var downloadDir: File
     private lateinit var finalFile: File
     private val clients = mutableListOf<OkHttpClient>()
+    private val httpRequests = AtomicInteger()
     private val fileName = "update-${UUID.randomUUID()}.apk"
     private val payload = "Downloaded bytes are passed to the system installer".toByteArray()
 
@@ -119,15 +121,25 @@ class DownloadWorkerTest {
 
     @Test
     fun `partial HTTP response cannot replace the previous download`() = runTest {
-        val result = worker(body(payload, payload.size.toLong()), code = 206).doWork()
+        for (range in listOf(null, "bytes 1-30/31", "bytes 0-9/11", "bytes 0-1/*", "bytes 0-1/2")) {
+            val result = worker(body(payload, payload.size.toLong()), code = 206, range = range).doWork()
 
-        assertEquals(
-            ListenableWorker.Result.failure(workDataOf(
-                DownloadWorker.KEY_ERROR to context.getString(R.string.update_download_incomplete),
-            )),
-            result,
-        )
-        assertPreviousDownloadPreserved()
+            assertEquals(
+                ListenableWorker.Result.failure(workDataOf(
+                    DownloadWorker.KEY_ERROR to context.getString(R.string.update_download_incomplete),
+                )),
+                result,
+            )
+            assertPreviousDownloadPreserved()
+        }
+    }
+
+    @Test
+    fun `a complete HTTP byte range is accepted when its total matches the saved file`() = runTest {
+        val range = "bytes 0-${payload.lastIndex}/${payload.size}"
+        for (length in listOf(-1L, payload.size.toLong())) {
+            assertPublished(worker(body(payload, length), code = 206, range = range).doWork())
+        }
     }
 
     @Test
@@ -146,6 +158,34 @@ class DownloadWorkerTest {
 
         assertTrue(error is CancellationException)
         assertPreviousDownloadPreserved()
+    }
+
+    @Test
+    fun `a new worker reuses only the same version with its recorded complete size`() = runTest {
+        suspend fun download(version: Int): File {
+            val result = worker(body(payload, payload.size.toLong()), versionCode = version).doWork()
+            assertTrue(result is ListenableWorker.Result.Success)
+            return File(requireNotNull((result as ListenableWorker.Result.Success).outputData.getString(DownloadWorker.KEY_FILE_PATH)))
+        }
+        val first = download(82)
+        try {
+            assertEquals(first, download(82))
+            assertEquals(1, httpRequests.get())
+            first.writeText("truncated")
+            assertEquals(first, download(82))
+            assertTrue(payload.contentEquals(first.readBytes()))
+            assertEquals(2, httpRequests.get())
+            val next = download(83)
+            assertFalse(first == next)
+            assertEquals(3, httpRequests.get())
+            next.delete()
+            first.delete()
+            download(82)
+            assertEquals(4, httpRequests.get())
+        } finally {
+            first.delete()
+            File(downloadDir, "longcare_83.apk").delete()
+        }
     }
 
     private fun assertPublished(result: ListenableWorker.Result) {
@@ -182,13 +222,15 @@ class DownloadWorkerTest {
         }
     }
 
-    private fun worker(responseBody: ResponseBody, code: Int = 200): DownloadWorker {
+    private fun worker(responseBody: ResponseBody, code: Int = 200, range: String? = null, versionCode: Int = 0): DownloadWorker {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
+            httpRequests.incrementAndGet()
             Response.Builder()
                 .request(chain.request())
                 .protocol(Protocol.HTTP_1_1)
                 .code(code)
                 .message("Test response")
+                .apply { range?.let { header("Content-Range", it) } }
                 .body(responseBody)
                 .build()
         }.build().also { clients += it }
@@ -197,6 +239,7 @@ class DownloadWorkerTest {
             .setInputData(workDataOf(
                 DownloadWorker.KEY_URL to "https://updates.example.test/update.apk",
                 DownloadWorker.KEY_FILE_NAME to fileName,
+                DownloadWorker.KEY_VERSION_CODE to versionCode,
             ))
             .setWorkerFactory(object : WorkerFactory() {
                 override fun createWorker(
