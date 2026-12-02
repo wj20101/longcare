@@ -20,12 +20,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 internal enum class SyncCredentialRefreshResult {
@@ -53,10 +52,12 @@ internal suspend fun runSyncCredentialRefresh(
     timeoutMs: Long,
     refreshAction: suspend () -> Unit
 ): SyncCredentialRefreshResult = try {
-    withTimeout(timeoutMs) { refreshAction() }
-    SyncCredentialRefreshResult.SUCCESS
-} catch (_: TimeoutCancellationException) {
-    SyncCredentialRefreshResult.TIMED_OUT
+    withTimeoutOrNull(timeoutMs) {
+        refreshAction()
+        SyncCredentialRefreshResult.SUCCESS
+    } ?: SyncCredentialRefreshResult.TIMED_OUT
+} catch (e: CancellationException) {
+    throw e
 } catch (_: Exception) {
     SyncCredentialRefreshResult.FAILED
 }
