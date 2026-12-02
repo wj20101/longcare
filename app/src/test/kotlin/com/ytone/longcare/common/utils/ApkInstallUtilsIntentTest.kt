@@ -5,6 +5,7 @@ import android.net.Uri
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.robolectric.RobolectricTestRunner
@@ -22,8 +23,8 @@ class ApkInstallUtilsIntentTest {
         assertEquals(uri, intent.data)
         assertEquals("application/vnd.android.package-archive", intent.type)
         assertNotNull(intent.clipData)
-        assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
-        assertEquals(true, intent.getBooleanExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, false))
+        assertFalse(intent.hasExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE))
+        assertFalse(intent.getBooleanExtra(Intent.EXTRA_RETURN_RESULT, false))
     }
 }

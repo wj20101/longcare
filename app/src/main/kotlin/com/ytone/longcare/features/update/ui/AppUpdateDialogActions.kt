@@ -27,9 +27,10 @@ import com.ytone.longcare.R
 internal fun AppUpdateDialogActions(
     appVersionModel: AppVersionModel,
     isDownloading: Boolean,
+    readyToInstall: Boolean,
     downloadProgress: Int,
     onDismiss: () -> Unit,
-    onStartDownload: () -> Unit,
+    onUpdate: () -> Unit,
     onCancelDownload: () -> Unit
 ) {
     if (isDownloading) {
@@ -104,7 +105,7 @@ internal fun AppUpdateDialogActions(
             }
 
             Button(
-                onClick = onStartDownload,
+                onClick = onUpdate,
                 modifier = if (appVersionModel.upType == 2) {
                     Modifier.fillMaxWidth()
                 } else {
@@ -116,10 +117,10 @@ internal fun AppUpdateDialogActions(
             ) {
                 Text(
                     text = stringResource(
-                        if (appVersionModel.upType == 2) {
-                            R.string.update_now
-                        } else {
-                            R.string.update_action
+                        when {
+                            readyToInstall -> R.string.update_install
+                            appVersionModel.upType == 2 -> R.string.update_now
+                            else -> R.string.update_action
                         },
                     ),
                     fontSize = 16.sp,

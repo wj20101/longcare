@@ -6,10 +6,12 @@ import com.ytone.longcare.model.LoginResultModel
 import com.ytone.longcare.model.StartConfigResultModel
 import com.ytone.longcare.model.result.ApiResult
 import com.ytone.longcare.common.utils.LoginPreferencesManager
+import com.ytone.longcare.common.utils.logW
 import com.ytone.longcare.domain.login.LoginRepository
 import com.ytone.longcare.domain.repository.UserSessionRepository
 import com.ytone.longcare.model.User
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Job
@@ -139,12 +141,24 @@ class LoginViewModel @Inject constructor(
                     val loginResult = result.data
                     // 登录成功，转换并保存User对象
                     val user = loginResult.toUser()
-                    userSessionRepository.login(user)
-                    
-                    // 保存登录成功的手机号码
-                    loginPreferencesManager.saveLastLoginPhoneNumber(mobile)
-
+                    try {
+                        userSessionRepository.login(user)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val message = textResolver.text(R.string.login_session_save_failed)
+                        _loginState.value = LoginUiState.Error(message)
+                        publishFeedback(message)
+                        return@launch
+                    }
                     _loginState.value = LoginUiState.Success(user)
+                    try {
+                        loginPreferencesManager.saveLastLoginPhoneNumber(mobile)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logW("无法保存上次登录的手机号", tag = "LoginViewModel")
+                    }
                 }
 
                 is ApiResult.Failure -> {

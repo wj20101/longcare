@@ -4,12 +4,15 @@ import com.ytone.longcare.model.result.ApiResult
 import com.ytone.longcare.common.utils.LoginPreferencesManager
 import com.ytone.longcare.domain.login.LoginRepository
 import com.ytone.longcare.domain.repository.UserSessionRepository
+import com.ytone.longcare.model.LoginResultModel
 import com.ytone.longcare.model.StartConfigResultModel
 import com.ytone.longcare.util.MainDispatcherRule
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertTrue
@@ -107,14 +110,48 @@ class LoginViewModelPrivacyGateTest {
         assertNull(viewModel.feedback.value)
     }
 
-    private fun createViewModel(repository: LoginRepository): LoginViewModel {
-        val preferences = mockk<LoginPreferencesManager>()
-        every { preferences.getLastLoginPhoneNumber() } returns ""
-        every { preferences.saveLastLoginPhoneNumber(any()) } returns Unit
+    @Test
+    fun `failed session write offers retry and does not save the phone until login succeeds`() = runTest {
+        val session = mockk<UserSessionRepository>(relaxed = true)
+        val preferences = mockk<LoginPreferencesManager>(relaxed = true)
+        coEvery { session.login(any()) } throws IOException("storage unavailable")
+        val vm = createViewModel(acceptedLogin(), session, preferences)
+        vm.onPrivacyAgreementConfirmed()
+        vm.login("13800138000", "123456")
+        assertEquals(LoginUiState.Error("登录状态保存失败，请重试"), vm.loginState.value)
+        assertEquals("登录状态保存失败，请重试", vm.feedback.value?.message)
+        verify(exactly = 0) { preferences.saveLastLoginPhoneNumber(any()) }
 
+        coEvery { session.login(any()) } returns Unit
+        vm.login("13800138000", "123456")
+        assertTrue(vm.loginState.value is LoginUiState.Success)
+        verify(exactly = 1) { preferences.saveLastLoginPhoneNumber(any()) }
+    }
+
+    @Test
+    fun `remembering a phone number cannot undo a persisted login`() = runTest {
+        val preferences = mockk<LoginPreferencesManager>(relaxed = true)
+        every { preferences.saveLastLoginPhoneNumber(any()) } throws IllegalStateException("preferences unavailable")
+        val vm = createViewModel(acceptedLogin(), preferences = preferences)
+        vm.onPrivacyAgreementConfirmed()
+        vm.login("13800138000", "123456")
+        assertTrue(vm.loginState.value is LoginUiState.Success)
+        assertNull(vm.feedback.value)
+    }
+
+    private fun acceptedLogin(): LoginRepository = mockk {
+        coEvery { getStartConfig() } returns ApiResult.Success(StartConfigResultModel())
+        coEvery { login(any(), any()) } returns ApiResult.Success(LoginResultModel(userId = 42))
+    }
+
+    private fun createViewModel(
+        repository: LoginRepository,
+        session: UserSessionRepository = mockk(relaxed = true),
+        preferences: LoginPreferencesManager = mockk(relaxed = true),
+    ): LoginViewModel {
         return LoginViewModel(
             loginRepository = repository,
-            userSessionRepository = mockk<UserSessionRepository>(relaxed = true),
+            userSessionRepository = session,
             loginPreferencesManager = preferences,
             textResolver = ResourceTextResolver(ApplicationProvider.getApplicationContext()),
         )

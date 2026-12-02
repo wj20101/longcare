@@ -8,6 +8,7 @@ import com.ytone.longcare.model.CosStorageException
 import com.ytone.longcare.model.CosStorageFailureKind
 import com.ytone.longcare.model.CosConfig
 import com.ytone.longcare.common.utils.KLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
@@ -15,6 +16,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 
@@ -93,6 +96,20 @@ class CosRepositoryImplTest {
         }
 
         assertEquals(SyncCredentialRefreshResult.SUCCESS, result)
+    }
+
+    @Test
+    fun `caller cancellation propagates through credential refresh and credential lookup`() = runTest {
+        val cancelled = CancellationException("cancelled")
+        val error = runCatching { runSyncCredentialRefresh(1000) { throw cancelled } }.exceptionOrNull()
+        assertTrue(error is CancellationException)
+        assertEquals(cancelled.message, error?.message)
+        val provider = CosDynamicCredentialProvider(
+            getCachedConfig = { null }, isConfigValid = { false },
+            refreshSync = { throw cancelled }, isMainThread = { false },
+        )
+        assertSame(cancelled, assertThrows(CancellationException::class.java) { provider.getCredentials() })
+        assertSame(cancelled, assertThrows(CancellationException::class.java) { provider.refresh() })
     }
 
     @Test

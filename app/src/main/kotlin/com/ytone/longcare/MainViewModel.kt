@@ -11,6 +11,7 @@ import com.ytone.longcare.domain.repository.UserSessionRepository
 import com.ytone.longcare.domain.system.SystemRepository
 import com.ytone.longcare.model.AppVersionModel
 import com.ytone.longcare.model.result.ApiResult
+import com.ytone.longcare.platform.update.apkDownloadUrl
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -50,10 +51,7 @@ class MainViewModel @Inject constructor(
             currentCoroutineContext().ensureActive()
             when (result) {
                 is ApiResult.Success -> {
-                    _appVersionModel.value = result.data?.takeIf {
-                        it.platform.equals("android", ignoreCase = true) &&
-                            it.versionCode.toLong() > deviceUtils.getAppVersionCode()
-                    }
+                    _appVersionModel.value = result.data?.takeIf(::isAvailableUpdate)
                 }
                 is ApiResult.Failure -> {
                     DiagnosticEventTracker.trackError(
@@ -80,6 +78,21 @@ class MainViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun isAvailableUpdate(version: AppVersionModel): Boolean {
+        val platform = version.platform?.trim()
+        if (!platform.isNullOrEmpty() && !platform.equals("android", ignoreCase = true)) return false
+        val installedCode = deviceUtils.getAppVersionCode().takeIf { it > 0L } ?: BuildConfig.VERSION_CODE.toLong()
+        if (version.versionCode.toLong() <= installedCode) return false
+        if (apkDownloadUrl(version.downUrl) != null) return true
+        DiagnosticEventTracker.trackError(
+            category = DiagnosticCategory.APP_UPDATE,
+            event = "version_check_invalid_download_url",
+            description = "更新版本缺少可用的 HTTPS 下载地址",
+            extras = mapOf("versionCode" to version.versionCode),
+        )
+        return false
     }
 
     fun clearAppVersionModel() {

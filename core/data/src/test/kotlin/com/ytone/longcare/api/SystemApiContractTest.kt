@@ -39,6 +39,16 @@ class SystemApiContractTest {
     }
 
     @Test
+    fun `version and download link are sufficient with missing or null presentation fields`() = runTest {
+        for (extras in listOf("", ""","platform":null,"versionName":null,"remarks":null,"upType":null""")) {
+            val url = "https://example.test/apk"
+            val json = """{"resultCode":1000,"resultMsg":"ok","data":{"versionCode":82,"downUrl":"$url"$extras}}"""
+            val expected = AppVersionModel(versionCode = 82, downUrl = url, upType = if (extras.isEmpty()) 1 else null)
+            assertEquals(ApiResult.Success(expected), api(json).checkVersion())
+        }
+    }
+
+    @Test
     fun `version check preserves its request and complete version payload`() = runTest {
         var request: Request? = null
         val repository = SystemRepositoryImpl(api(

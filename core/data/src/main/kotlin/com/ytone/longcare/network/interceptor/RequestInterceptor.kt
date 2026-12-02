@@ -2,12 +2,14 @@ package com.ytone.longcare.network.interceptor
 
 import com.ytone.longcare.common.config.RuntimeConfigProvider
 import com.ytone.longcare.common.utils.PrivacyConsentManager
-import com.ytone.longcare.common.utils.logE
 import com.ytone.longcare.common.utils.logI
 import com.ytone.longcare.domain.repository.UserSessionRepository
 import com.ytone.longcare.common.network.RequestSessionGeneration
 import com.ytone.longcare.model.User
 import com.ytone.longcare.model.UserAccountSession
+import kotlinx.coroutines.CancellationException
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -29,7 +31,7 @@ class RequestInterceptor @Inject constructor(
         val request = chain.request()
         val url = request.url
         val requestBody = request.body
-        if (!url.toString().startsWith(runtimeConfigProvider.baseUrl)) {
+        if (!isBusinessUrl(url)) {
             return chain.proceed(request)
         }
 
@@ -40,38 +42,18 @@ class RequestInterceptor @Inject constructor(
         if (expectedLogin != null && (snapshot.accountSession !== expectedLogin || snapshot.user == null)) {
             throw IOException("Location request login changed")
         }
-        val method = request.method
-        val newRequestBuilder = request.newBuilder()
-        val randomString = generateRandomString(32)
-        
-        // 使用OkHttp的tag机制传递AES密钥
-        // 密钥只存在于当前请求的生命周期内，请求完成后自动释放
-        newRequestBuilder.tag(AesKeyTag::class.java, AesKeyTag(randomString))
-        
-        newRequestBuilder.tag(RequestSessionGeneration::class.java,
-            snapshot.user?.let { RequestSessionGeneration(snapshot.generation) })
-        val map = iniHttpHeader(randomString, snapshot.user)
-        if (map.isNotEmpty()) {
-            for (head in map) {
-                newRequestBuilder.addHeader(head.key, head.value)
-            }
-        }
+        val encrypted = try {
+            val key = generateRandomString(32)
+            val builder = request.newBuilder()
+                .tag(AesKeyTag::class.java, AesKeyTag(key))
+                .tag(RequestSessionGeneration::class.java, snapshot.user?.let { RequestSessionGeneration(snapshot.generation) })
+            iniHttpHeader(key, snapshot.user).forEach { (name, value) -> builder.addHeader(name, value) }
 
-        /*判断请求体是否为空  不为空则执行以下操作*/
-        if (requestBody != null) {
-            val contentType = requestBody.contentType()
-            if (contentType != null) {
-                if (contentType.type.lowercase() == "multipart") {
-                    return chain.proceed(newRequestBuilder.build())
-                }
-            }
-
-            /*获取请求的数据*/
-            try {
+            val contentType = requestBody?.contentType()
+            if (requestBody != null && !contentType?.type.equals("multipart", ignoreCase = true)) {
                 val buffer = Buffer()
                 requestBody.writeTo(buffer)
                 val requestBodyBytes = buffer.readByteArray()
-
                 // KLogger 只对日志文本脱敏；requestBodyBytes 保持原始内容并直接用于后续加密。
                 if (runtimeConfigProvider.isDebug) {
                     val requestBodyLog = if (requestBodyBytes.size <= MAX_LOGGABLE_BODY_BYTES) {
@@ -85,25 +67,25 @@ class RequestInterceptor @Inject constructor(
                     )
                 }
 
-                val encryptRequest = encryptRequest(randomString, requestBodyBytes)
-                val encryptData = JSONObject()
-                    .put("ParamJsonString", encryptRequest)
-                    .toString()
-                val newRequestBody = encryptData.toRequestBody(contentType)
-
-                //根据请求方式构建相应的请求
-                when (method) {
-                    "POST" -> newRequestBuilder.post(newRequestBody)
-                    "PUT" -> newRequestBuilder.put(newRequestBody)
-                }
-
-            } catch (e: Exception) {
-                logE(message = "加密异常====》", throwable = e)
-                return chain.proceed(newRequestBuilder.build())
+                val payload = JSONObject().put("ParamJsonString", encryptRequest(key, requestBodyBytes))
+                builder.method(request.method, payload.toString().toRequestBody(contentType))
             }
+            builder.build()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException("Failed to encrypt business request", e)
         }
-        val build = newRequestBuilder.build()
-        return chain.proceed(build)
+        return chain.proceed(encrypted)
+    }
+
+    private fun isBusinessUrl(url: HttpUrl): Boolean {
+        val base = runtimeConfigProvider.baseUrl.toHttpUrl()
+        if (url.scheme != base.scheme || url.host != base.host || url.port != base.port) return false
+        val basePath = base.encodedPath.trimEnd('/')
+        return url.encodedPath == basePath || url.encodedPath.startsWith("$basePath/")
     }
 
     private fun iniHttpHeader(randomString: String, user: User?): Map<String, String> {
@@ -142,6 +124,7 @@ class RequestInterceptor @Inject constructor(
 
     private fun getAKHead(data: String): String {
         return requestCryptoProvider.encryptRsaToHex(data, runtimeConfigProvider.publicKey)
+            .ifBlank { throw IOException("Request key encryption returned no ciphertext") }
     }
 
     private fun encryptRequest(key: String, data: String): String {
@@ -150,6 +133,7 @@ class RequestInterceptor @Inject constructor(
 
     private fun encryptRequest(key: String, data: ByteArray): String {
         return requestCryptoProvider.encryptAesToHex(data, key)
+            .ifBlank { throw IOException("Request encryption returned no ciphertext") }
     }
 
     private fun generateRandomString(length: Int): String {
