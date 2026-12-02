@@ -7,4 +7,5 @@
     <string name="login_sms_send_failed">发送失败：%1$s</string>
     <string name="login_invalid_credentials">手机号或验证码格式不正确</string>
     <string name="login_failed">登录失败：%1$s</string>
+    <string name="login_session_save_failed">登录状态保存失败，请重试</string>
 </resources>
