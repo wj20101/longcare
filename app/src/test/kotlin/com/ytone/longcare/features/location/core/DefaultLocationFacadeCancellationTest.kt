@@ -124,10 +124,11 @@ class DefaultLocationFacadeCancellationTest {
         try {
             every { android.os.SystemClock.elapsedRealtime() } returns 1_002L
             val now = System.currentTimeMillis()
-            val sample = LocationResult(30.0, 120.0, "test", accuracy = 20f, coordType = "GCJ02",
+            val sample = LocationResult(30.0, 120.0, "test", accuracy = 800f, coordType = "GCJ02",
                 locationType = 5, trustedLevel = 1, locationTime = now, receivedAt = now,
                 receivedElapsedRealtime = 1_001L, sourceElapsedRealtime = 1_000L)
             assertNull(facade.serviceOrderLocationFailure(sample))
+            assertEquals(LocationFailure.PRECISION, facade.serviceOrderLocationFailure(sample.copy(accuracy = 801f)))
             assertTrue(facade.isUsable(sample))
             session.value = UserSessionSnapshot(2L, null, UserAccountSession(1, 2, 1, 1_000L))
             assertEquals(LocationFailure.QUALITY, facade.serviceOrderLocationFailure(sample))

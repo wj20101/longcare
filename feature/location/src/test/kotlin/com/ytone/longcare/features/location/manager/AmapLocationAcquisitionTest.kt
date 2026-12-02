@@ -532,7 +532,7 @@ class AmapLocationAcquisitionTest {
         every { SystemClock.elapsedRealtime() } answers { initialElapsedRealtime + currentTime + sleepElapsed }
         val action = async { singleSource.acquireCurrentLocation(loginFloor) }
         runCurrent()
-        // Generic acquisition has no service-order 200m ceiling; low trust must trigger this retry.
+        // Low trust triggers this retry in generic acquisition.
         listeners.single().onLocationChanged(freshSample().also {
             every { it.accuracy } returns 500f
             every { it.trustedLevel } returns AMapLocation.TRUSTED_LEVEL_LOW
@@ -703,7 +703,7 @@ class AmapLocationAcquisitionTest {
         every { SystemClock.elapsedRealtime() } answers { initialElapsedRealtime + currentTime + sleepElapsed }
         val action = async { manager.acquireServiceOrderLocation() }
         runCurrent()
-        listeners.single().onLocationChanged(freshSample().also { every { it.accuracy } returns 500f })
+        listeners.single().onLocationChanged(freshSample().also { every { it.accuracy } returns 900f })
         runCurrent()
         sleepElapsed = 60_000L
         listeners.single().onLocationChanged(freshSample().also { every { it.accuracy } returns 3_000f })
@@ -711,7 +711,7 @@ class AmapLocationAcquisitionTest {
 
         val failure = action.await() as LocationAcquisition.Failure
         assertEquals(LocationFailure.PRECISION, failure.reason)
-        assertEquals(500f, requireNotNull(failure.location).accuracy)
+        assertEquals(900f, requireNotNull(failure.location).accuracy)
         assertEquals(true, actionDiagnostics.single()["timedOut"])
         assertEquals(1, actionDiagnostics.single()["callbackCount"])
         assertEquals(1, actionDiagnostics.single()["rejectedCount"])
@@ -925,9 +925,14 @@ class AmapLocationAcquisitionTest {
         listeners.last().onLocationChanged(sample().also { every { it.accuracy } returns 2_000f })
         runCurrent()
         assertEquals(1, listeners.size)
-        listeners.last().onLocationChanged(sample().also { every { it.accuracy } returns 200f })
+        assertFalse(request.isCompleted)
+        listeners.last().onLocationChanged(sample().also {
+            every { it.locationType } returns AMapLocation.LOCATION_TYPE_CELL
+            every { it.accuracy } returns 550f
+        })
         val success = request.await() as LocationAcquisition.Success
-        assertEquals(200f, success.location.accuracy)
+        assertEquals(550f, success.location.accuracy)
+        assertEquals(0L, currentTime)
         assertTrue(success.location.requestId.isNotBlank())
         verify(exactly = 1) { client.onDestroy() }
     }
@@ -935,11 +940,11 @@ class AmapLocationAcquisitionTest {
     @Test fun `service order precision rejection survives retry timeout with original evidence`() = runTest(dispatcher) {
         val request = async { manager.acquireServiceOrderLocation() }
         runCurrent()
-        listeners.last().onLocationChanged(sample().also { every { it.accuracy } returns 800f })
+        listeners.last().onLocationChanged(sample().also { every { it.accuracy } returns 801f })
         advanceUntilIdle()
         val failure = request.await() as LocationAcquisition.Failure
         assertEquals(LocationFailure.PRECISION, failure.reason)
-        assertEquals(800f, requireNotNull(failure.location).accuracy)
+        assertEquals(801f, requireNotNull(failure.location).accuracy)
         assertEquals(1, listeners.size)
         val diagnostic = actionDiagnostics.single()
         assertEquals("PRECISION", diagnostic["result"])
@@ -1223,7 +1228,7 @@ class AmapLocationAcquisitionTest {
         val collector = backgroundScope.launch { manager.startContinuousLocation(owner = "order-1").collect() }
         runCurrent()
         val raw = sample().also {
-            every { it.accuracy } returns 200f
+            every { it.accuracy } returns 800f
             every { it.trustedLevel } returns AMapLocation.TRUSTED_LEVEL_NORMAL
         }
         listeners.single().onLocationChanged(raw)
@@ -1807,7 +1812,7 @@ class AmapLocationAcquisitionTest {
         val evaluator = LocationSampleEvaluator(initialSource, LocationClock())
         repeat(4) {
             advanceTimeBy(30_000L)
-            val lowAccuracy = freshSample().also { raw -> every { raw.accuracy } returns 500f }
+            val lowAccuracy = freshSample().also { raw -> every { raw.accuracy } returns 900f }
             listeners.last().onLocationChanged(lowAccuracy)
             assertEquals(LocationQuality.Rejection.ACCURACY, evaluator.rejection(lowAccuracy.toSample("candidate")))
             manager.syncAppVisibility(fromHealthTimer = true)
@@ -1887,16 +1892,16 @@ class AmapLocationAcquisitionTest {
         val collector = backgroundScope.launch { manager.startContinuousLocation("order").collect() }
         runCurrent()
         val source = SystemClock.elapsedRealtime()
-        listeners.single().onLocationChanged(freshSample(source).also { every { it.accuracy } returns 500f })
+        listeners.single().onLocationChanged(freshSample(source).also { every { it.accuracy } returns 900f })
         repeat(3) {
             advanceTimeBy(30_000L)
-            listeners.last().onLocationChanged(freshSample(source).also { every { it.accuracy } returns 500f })
+            listeners.last().onLocationChanged(freshSample(source).also { every { it.accuracy } returns 900f })
             manager.syncAppVisibility(fromHealthTimer = true)
         }
         verify(exactly = 1) { factory.create(any()) }
         assertTrue(manager.isSamplingStalled("order"))
         assertTrue(manager.diagnosticSnapshot()["sdkState"].toString().endsWith("gS=90/?"))
-        listeners.last().onLocationChanged(freshSample().also { every { it.accuracy } returns 500f })
+        listeners.last().onLocationChanged(freshSample().also { every { it.accuracy } returns 900f })
         assertFalse(manager.isSamplingStalled("order"))
         assertTrue(manager.diagnosticSnapshot()["sdkState"].toString().endsWith("gS=0/?"))
         collector.cancelAndJoin()
