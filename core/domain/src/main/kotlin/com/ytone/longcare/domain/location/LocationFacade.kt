@@ -6,7 +6,7 @@ import com.ytone.longcare.model.LocationResult
 interface LocationFacade {
     suspend fun acquireCurrentLocation(): LocationAcquisition
 
-    /** 服务订单专用：200 米精度上限，最多等待 30 秒；不接受动作窗口外的位置。 */
+    /** 在 30 秒内获取符合 [ServiceOrderLocationQuality] 的本次服务动作位置。 */
     suspend fun acquireServiceOrderLocation(): LocationAcquisition
 
     /** 实际提交前复核权限、开关及质量，返回 null 表示可用；不使用固定 15 秒提交时限。 */

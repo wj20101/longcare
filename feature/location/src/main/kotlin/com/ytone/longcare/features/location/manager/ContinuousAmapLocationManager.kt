@@ -273,8 +273,8 @@ class ContinuousAmapLocationManager(
             if (raw.errorCode == AMapLocation.LOCATION_SUCCESS) {
                 val sourceFloor = if (trackingOwner == null) session.firstSourceElapsedRealtime
                     else maxOf(session.firstSourceElapsedRealtime, samplingStartedAt)
-                // Source liveness is not business eligibility: a trustworthy new fix with >200m
-                // accuracy proves SDK progress, but still cannot qualify for an action or upload.
+                // A fresh, trusted fix advances the source clock even when its accuracy
+                // exceeds the service order limit.
                 val sourceRejection = LocationQuality.rejection(sample, sample.receivedAt, sample.receivedElapsedRealtime,
                     maxAgeMs = ServiceOrderLocationQuality.REPORTING_MAX_AGE_MS, maxAccuracyMeters = null, allowNormalTrust = true,
                     notBeforeElapsedRealtime = sourceFloor)

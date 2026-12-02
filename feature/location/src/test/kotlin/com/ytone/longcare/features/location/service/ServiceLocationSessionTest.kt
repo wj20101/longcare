@@ -705,13 +705,13 @@ class ServiceLocationSessionTest {
         val job = backgroundScope.launch {
             executor(gate, samples) { uploaded += it.accuracy; ApiResult.Success(Unit) }.run()
         }
-        listOf(2_000f, 201f, 200f, 100f).forEach {
+        listOf(2_000f, 800.01f, 550f, 800f).forEach {
             samples.send(sample().copy(accuracy = it))
             runCurrent()
         }
-        assertEquals(listOf(200f), uploaded)
+        assertEquals(listOf(550f), uploaded)
         advanceBy(30_000)
-        assertEquals(listOf(200f, 100f), uploaded)
+        assertEquals(listOf(550f, 800f), uploaded)
         assertTrue(gate.canUpload())
         job.cancel()
     }

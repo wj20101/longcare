@@ -11,9 +11,9 @@ class ServiceOrderLocationQualityTest {
         locationTime = 100_000, receivedAt = 100_000, receivedElapsedRealtime = 1_000)
     private fun rejection(accuracy: Float) = ServiceOrderLocationQuality.rejection(sample.copy(accuracy = accuracy), 100_000, 1_000)
 
-    @Test fun `100 and 200 meter boundaries accept 200 and reject anything above`() {
-        listOf(8f, 100f, 150f, 200f).forEach { assertNull(rejection(it)) }
-        listOf(200.01f, 500f, 2_000f, 10_000f).forEach {
+    @Test fun `service orders accept positive accuracy through 800 meters inclusive`() {
+        listOf(8f, 100f, 200f, 200.01f, 550f, 800f).forEach { assertNull(rejection(it)) }
+        listOf(800.01f, 2_000f, 10_000f).forEach {
             assertEquals(LocationQuality.Rejection.ACCURACY, rejection(it))
         }
         listOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY).forEach {
@@ -43,7 +43,7 @@ class ServiceOrderLocationQualityTest {
             sample.copy(errorCode = 4), sample.copy(locationType = 4), sample.copy(latitude = Double.NaN),
             sample.copy(trustedLevel = 3), sample.copy(locationTime = 100_001))
         invalid.forEach { assertNotNull(ServiceOrderLocationQuality.rejection(it, 160_000, 61_000)) }
-        assertEquals(LocationFailure.PRECISION, ServiceOrderLocationQuality.failure(sample.copy(accuracy = 300f), LocationQuality.Rejection.ACCURACY))
+        assertEquals(LocationFailure.PRECISION, ServiceOrderLocationQuality.failure(sample.copy(accuracy = 801f), LocationQuality.Rejection.ACCURACY))
         assertEquals(LocationFailure.QUALITY, ServiceOrderLocationQuality.failure(sample.copy(accuracy = Float.NaN), LocationQuality.Rejection.ACCURACY))
     }
 
@@ -53,7 +53,7 @@ class ServiceOrderLocationQualityTest {
     }
 
     @Test fun `normal trust fresh online source is usable while cache offline and low trust stay rejected`() {
-        val normal = sample.copy(trustedLevel = 2)
+        val normal = sample.copy(trustedLevel = 2, accuracy = 550f)
         assertNull(ServiceOrderLocationQuality.rejection(normal, 100_000, 1_000))
         assertEquals(LocationQuality.Rejection.TRUST, LocationQuality.rejection(normal, 100_000, 1_000))
         listOf(3, 4, 8, 9, 11).forEach {
