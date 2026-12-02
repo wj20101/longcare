@@ -25,14 +25,8 @@ internal class OrderRoomSyncDelegate(
             orderElderInfoDao.insertOrUpdate(elderInfoEntity)
         }
 
-        val projectEntities = orderInfo.projectList?.toOrderProjectEntities(orderId) ?: emptyList()
-        if (projectEntities.isNotEmpty()) {
-            val existingSelections = orderProjectDao.getSelectedProjectIds(orderId).toSet()
-            val updatedProjects = projectEntities.map { project ->
-                project.copy(isSelected = existingSelections.contains(project.projectId))
-            }.map { it.toDb() }
-            orderProjectDao.deleteByOrderId(orderId)
-            orderProjectDao.insertOrUpdateAll(updatedProjects)
+        orderInfo.projectList?.let { projects ->
+            orderProjectDao.replaceProjects(orderId, projects.toOrderProjectEntities(orderId).map { it.toDb() })
         }
 
         orderLocalStateDao.insertIfAbsent(OrderLocalStateEntity(orderId = orderId).toDb())

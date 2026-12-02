@@ -35,6 +35,15 @@ interface OrderProjectDao {
     
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdateAll(projects: List<OrderProjectEntityDb>)
+
+    @Transaction
+    suspend fun replaceProjects(orderId: Long, projects: List<OrderProjectEntityDb>) {
+        val selected = getSelectedProjectIds(orderId).toSet()
+        deleteByOrderId(orderId)
+        if (projects.isNotEmpty()) {
+            insertOrUpdateAll(projects.map { it.copy(isSelected = it.projectId in selected) })
+        }
+    }
     
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdate(project: OrderProjectEntityDb): Long

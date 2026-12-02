@@ -4,6 +4,9 @@ import android.content.Context
 import com.ytone.longcare.data.database.entity.OrderEntityDb
 import com.ytone.longcare.data.database.entity.OrderImageEntityDb
 import com.ytone.longcare.data.database.entity.OrderLocalStateEntityDb
+import com.ytone.longcare.data.repository.OrderRoomSyncDelegate
+import com.ytone.longcare.model.ServiceOrderInfoModel
+import com.ytone.longcare.model.ServiceProjectM
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -25,6 +28,31 @@ class DatabaseRetentionTest {
 
     @After
     fun cleanup() { context.deleteDatabase(name) }
+
+    @Test
+    fun `explicit empty projects clear only this order while omitted projects preserve selections`() = runTest {
+        val db = DatabaseModule.buildDatabase(context, name)
+        try {
+            val projects = db.orderProjectDao()
+            val sync = OrderRoomSyncDelegate(db.orderDao(), db.orderElderInfoDao(), db.orderLocalStateDao(), projects)
+            val detail = ServiceOrderInfoModel(projectList = listOf(ServiceProjectM(projectId = 1), ServiceProjectM(projectId = 2)))
+            for (orderId in listOf(42L, 43L)) {
+                sync.syncOrderInfoToRoom(orderId, detail)
+                projects.updateSelectedProjects(orderId, listOf(2))
+            }
+            sync.syncOrderInfoToRoom(42, detail.copy(projectList = null))
+            assertEquals(listOf(2), projects.getSelectedProjectIds(42))
+            sync.syncOrderInfoToRoom(42, detail.copy(projectList = listOf(ServiceProjectM(projectId = 2))))
+            assertEquals(listOf(2), projects.getProjectsByOrderId(42).map { it.projectId })
+            assertEquals(listOf(2), projects.getSelectedProjectIds(42))
+            sync.syncOrderInfoToRoom(42, detail.copy(projectList = emptyList()))
+            assertTrue(projects.getProjectsByOrderId(42).isEmpty())
+            assertTrue(projects.getSelectedProjectIds(42).isEmpty())
+            assertEquals(listOf(2), projects.getSelectedProjectIds(43))
+        } finally {
+            db.close()
+        }
+    }
 
     @Test
     fun `ordinary reopen retains pending photos and local progress`() = runTest {
