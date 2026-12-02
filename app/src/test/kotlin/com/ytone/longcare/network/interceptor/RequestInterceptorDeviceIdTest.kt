@@ -20,6 +20,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -173,6 +174,38 @@ class RequestInterceptorDeviceIdTest {
         val encryptedInput = String(capturedRequestBody.captured, Charsets.UTF_8)
         assertEquals(originalBody, encryptedInput)
         assertFalse(encryptedInput.contains("136****5555"))
+    }
+
+    @Test
+    fun `business requests are dispatched only with completed encryption`() {
+        every { consentManager.isPrivacyConsented } returns false
+        val payload = "example".toByteArray()
+        val request = Request.Builder().url("https://api.example.com/V1/Test")
+            .patch(payload.toRequestBody("application/json".toMediaType())).build()
+        val chain = mockk<Interceptor.Chain>()
+        every { chain.request() } returns request
+        every { cryptoProvider.encryptAesToHex(match { it.contentEquals(payload) }, any()) } throws IllegalStateException()
+        assertThrows(IOException::class.java) { interceptor.intercept(chain) }
+        every { cryptoProvider.encryptAesToHex(match { it.contentEquals(payload) }, any()) } returns ""
+        assertThrows(IOException::class.java) { interceptor.intercept(chain) }
+        every { cryptoProvider.encryptRsaToHex(any(), any()) } returns ""
+        assertThrows(IOException::class.java) { interceptor.intercept(chain) }
+        verify(exactly = 0) { chain.proceed(any()) }
+    }
+
+    @Test
+    fun `encrypts business PATCH bodies and leaves external downloads alone`() {
+        every { consentManager.isPrivacyConsented } returns false
+        val request = Request.Builder().url("https://api.example.com/V1/Test")
+            .patch("example".toRequestBody("application/json".toMediaType())).build()
+        val sent = executeRequest(request)
+        val buffer = Buffer()
+        requireNotNull(sent.body).writeTo(buffer)
+        assertEquals("PATCH", sent.method)
+        assertEquals("encrypted-header", JSONObject(buffer.readUtf8()).getString("ParamJsonString"))
+
+        val download = Request.Builder().url("https://downloads.example.test/update.apk").build()
+        assertEquals(download, executeRequest(download))
     }
 
     private fun executeRequest(
