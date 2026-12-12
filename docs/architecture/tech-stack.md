@@ -34,7 +34,7 @@ JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SH
 | Navigation state | Lifecycle ViewModel Navigation 3 decorator | 2.11.0 |
 | Compose DI | Hilt lifecycle-viewmodel-compose（无 Navigation 2 依赖） | 1.4.0 |
 | Lifecycle | AndroidX Lifecycle | 2.11.0 |
-| DI | Dagger Hilt / AndroidX Hilt | 2.60.1 / 1.4.0 |
+| DI | Dagger Hilt / AndroidX Hilt | 2.61 / 1.4.0 |
 | Persistence | Room | 2.8.5 |
 | Preferences | DataStore | [1.3.0](https://developer.android.com/jetpack/androidx/releases/datastore#1.3.0) |
 | Background | WorkManager | 2.12.0 |
