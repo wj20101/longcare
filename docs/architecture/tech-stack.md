@@ -56,7 +56,7 @@ JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SH
 
 | 组件 | 当前来源 | 说明 |
 |---|---|---|
-| QLZ | `app/libs/qlzsdk-1.3.0.5-protobufLiteRelease-ui.aar` | 运行库 `protobuf-javalite:4.36.2`（厂商示例基线 4.28.3）；默认正式环境，已接受的厂商风险由正式构建告警 |
+| QLZ | `app/libs/qlzsdk-1.3.0.5-protobufLiteRelease-ui.aar` | 运行库 `protobuf-javalite:4.37.0`（厂商示例基线 4.28.3）；默认正式环境，已接受的厂商风险由正式构建告警 |
 | 腾讯人脸 Live | `WbCloudFaceLiveSdk-face-v6.6.2-8e4718fc.aar` | 默认本地 AAR，可通过 Gradle 属性切到私有 Maven |
 | 腾讯人脸 Normal | `WbCloudNormal-v5.1.10-4e3e198.aar` | 与 Live SDK 一起由约定插件装配 |
 
