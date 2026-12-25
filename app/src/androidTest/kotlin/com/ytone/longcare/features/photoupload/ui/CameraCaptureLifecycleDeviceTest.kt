@@ -239,7 +239,10 @@ class CameraCaptureLifecycleDeviceTest {
             val scenario = compose.activityRule.scenario
             scenario.moveToState(Lifecycle.State.CREATED)
             scenario.moveToState(Lifecycle.State.RESUMED)
-            compose.waitUntil(10_000) { compose.runOnIdle { logo().result?.let { it !== failure } == true } }
+            // The watermark AndroidView can reattach after the activity resumes.
+            compose.waitUntil(10_000) {
+                compose.runOnIdle { logo()?.result?.let { it !== failure } == true }
+            }
             val success = compose.runOnIdle { logo().result }
             assertEquals(2, requests.get())
             assertTrue(success is SuccessResult)
