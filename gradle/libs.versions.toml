@@ -48,7 +48,7 @@ protobufJavalite = "4.36.2"
 retrofit = "3.0.0"
 
 # Image loading
-coil = "3.6.3"
+coil = "3.7.0"
 
 # Vendor SDKs and diagnostics
 amapLocation = "11.3.101"

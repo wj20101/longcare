@@ -44,7 +44,7 @@ JAR、Unix/Windows 启动脚本及 properties，并校验官方 JAR/分发包 SH
 | Network I/O | Okio | 3.18.2 |
 | WebView | AndroidX WebKit（渲染进程异常保护；关闭接口直接注册 NativeBridge） | [1.18.0](https://developer.android.com/jetpack/androidx/releases/webkit#1.18.0) |
 | Serialization | Moshi / kotlinx.serialization | 1.15.2 / [1.13.0](https://github.com/Kotlin/kotlinx.serialization/releases/tag/v1.13.0) |
-| Images | Coil | 3.6.3 |
+| Images | Coil | 3.7.0 |
 | Async | kotlinx.coroutines | 1.11.0 |
 | Location | AMap Location | 11.3.101 |
 | Object storage | Tencent COS Android | 5.9.52 |
