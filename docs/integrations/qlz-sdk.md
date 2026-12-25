@@ -15,7 +15,7 @@
   `5a0a5d647ceaf23d8660e4def556b6eb2caa73e3a0e2a0aa204bce69eb77b3ab`
 
 选用厂商建议的 protobuf Lite AAR，厂商示例运行库基线为 4.28.3；本项目版本目录的
-运行库现为 `com.google.protobuf:protobuf-javalite:4.36.2`，AAR 保持不变。该基线不是
+运行库现为 `com.google.protobuf:protobuf-javalite:4.37.0`，AAR 保持不变。该基线不是
 已验证的精确 protoc 生成器版本。工程已有的 OkHttp 和 AppCompat 版本继续由版本目录管理。
 
 Java Lite 不保证 API/ABI 稳定，因此升级必须测试 AAR 自带的真实消息与 Gzip 入口，
