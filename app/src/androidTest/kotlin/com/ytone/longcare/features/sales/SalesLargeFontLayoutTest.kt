@@ -9,9 +9,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
@@ -49,9 +51,18 @@ class SalesLargeFontLayoutTest {
 
     @Test
     fun registrationFieldsGrowInsteadOfClippingText() {
+        val draft = SalesCustomerDraft(
+            userName = "测试客户",
+            identityCardNumber = "330106199001011234",
+            guardianName = "测试联系人",
+            guardianPhone = "13800138000",
+            guardianRelation = "子女",
+            liveAddress = "测试地址",
+            remarks = "测试备注",
+        )
         setLargeFontContent {
             SalesRegistrationScreen(
-                draft = SalesCustomerDraft(),
+                draft = draft,
                 photoUris = emptyList(),
                 location = null,
                 onDraftChange = {},
@@ -64,24 +75,21 @@ class SalesLargeFontLayoutTest {
             )
         }
 
-        val fields =
-            composeRule
-                .onAllNodes(hasSetTextAction())
-                .fetchSemanticsNodes()
-        val singleLineMinimumHeight = with(composeRule.density) { 56.dp.toPx() }
-        val addressMinimumHeight = with(composeRule.density) { 82.dp.toPx() }
-
-        assertEquals(6, fields.size)
-        assertTrue(
-            fields.all {
-                it.boundsInRoot.height + PIXEL_ROUNDING_TOLERANCE >= singleLineMinimumHeight
-            }
-        )
-        assertTrue(
-            fields.any {
-                it.boundsInRoot.height + PIXEL_ROUNDING_TOLERANCE >= addressMinimumHeight
-            }
-        )
+        // A LazyColumn need not compose all seven fields at the same time.
+        val form = composeRule.onNode(hasScrollToIndexAction())
+        for ((value, minimum) in listOf(
+            draft.userName to 56.dp,
+            draft.identityCardNumber to 56.dp,
+            draft.guardianName to 56.dp,
+            draft.guardianPhone to 56.dp,
+            draft.guardianRelation to 56.dp,
+            draft.liveAddress to 82.dp,
+            draft.remarks to 82.dp,
+        )) {
+            val field = hasSetTextAction() and hasText(value)
+            form.performScrollToNode(field)
+            composeRule.onNode(field).assertIsDisplayed().assertHeightIsAtLeast(minimum)
+        }
     }
 
     @Test
@@ -276,7 +284,8 @@ class SalesLargeFontLayoutTest {
         val evaluationBounds =
             composeRule.onNodeWithText("进行评估").fetchSemanticsNode().boundsInRoot
 
-        assertTrue(backBounds.bottom < evaluationBounds.top)
+        assertTrue(evaluationBounds.bottom < backBounds.top)
+        assertEquals(evaluationBounds.width, backBounds.width, PIXEL_ROUNDING_TOLERANCE)
     }
 
     @Test

@@ -12,6 +12,9 @@ SMOKE_REPORT_FILE="${SMOKE_REPORT_FILE:-${SMOKE_REPORT_DIR}/instrumentation-smok
 SMOKE_TEST_CLASS="${SMOKE_TEST_CLASS:-com.ytone.longcare.smoke.MainActivitySmokeTest}"
 SMOKE_TEST_CLASSES="${SMOKE_TEST_CLASSES:-${SMOKE_TEST_CLASS}}"
 SMOKE_TEST_CLASSES_FILE="${SMOKE_TEST_CLASSES_FILE:-}"
+SMOKE_DATA_TEST_CLASSES="${SMOKE_DATA_TEST_CLASSES:-}"
+SMOKE_PHOTOUPLOAD_TEST_CLASSES="${SMOKE_PHOTOUPLOAD_TEST_CLASSES:-}"
+SMOKE_REQUIRE_ALL_TESTS="${SMOKE_REQUIRE_ALL_TESTS:-false}"
 SMOKE_RUN_REAL_ALARMS="${SMOKE_RUN_REAL_ALARMS:-false}"
 REAL_ALARM_CLASS="com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownBackgroundInitializationTest"
 APP_ID="${APP_ID:-com.ytone.longcare}"
@@ -81,7 +84,7 @@ ensure_device_ready() {
     api_level="$(adb_cmd shell getprop ro.build.version.sdk 2>/dev/null | tr -d '\r')"
     boot_completed="$(adb_cmd shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
 
-    if echo "${api_level}" | grep -Eq '^[0-9]+$' &&
+    if [[ "$api_level" =~ ^[0-9]+$ ]] &&
       [ "${boot_completed}" = "1" ] &&
       adb_cmd shell cmd package list packages >/dev/null 2>&1 &&
       adb_cmd shell settings get global device_name >/dev/null 2>&1; then
@@ -220,10 +223,28 @@ verify_real_alarms() {
   ' "$1"
 }
 
+verify_class_results() {
+  # Count distinct test completions, not custom progress bundles or an OK summary alone.
+  awk -v expected_class="$2" '
+    { sub(/\r$/, "") }
+    /^INSTRUMENTATION_STATUS: class=/ { sub(/^[^=]*=/, ""); cls = $0 }
+    /^INSTRUMENTATION_STATUS: test=/ { sub(/^[^=]*=/, ""); test = $0 }
+    /^INSTRUMENTATION_STATUS: numtests=/ { sub(/^[^=]*=/, ""); total = $0 + 0 }
+    /^INSTRUMENTATION_STATUS_CODE:/ {
+      if ($2 < 0) failed = 1
+      if ($2 == 0 && cls == expected_class && test != "" && !seen[test]++) passed++
+      cls = ""; test = ""
+    }
+    /^OK \([0-9]+ tests?\)/ { summary = substr($2, 2) + 0 }
+    END { exit (failed || !total || passed != total || passed != summary) }
+  ' "$1"
+}
+
 run_single_instrumentation() {
   local instrumentation="$1"
   local test_class="$2"
   local real_alarms="${3:-false}"
+  local target_package="${4:-$APP_ID}"
   local -a args=(-e class "$test_class")
   if [ "$real_alarms" = true ]; then
     args+=(-e runRealAlarm true -e initializeEmptyDevice true)
@@ -253,7 +274,7 @@ run_single_instrumentation() {
       if grep -q "INSTRUMENTATION_RESULT: shortMsg=Process crashed." "${output_tmp}" &&
         [ "${attempt}" -lt "${INSTRUMENTATION_RETRY_COUNT}" ]; then
         echo "Detected process crash. Retrying class ${test_class} after force-stop..." | tee -a "${SMOKE_REPORT_FILE}"
-        adb_cmd shell am force-stop "${APP_ID}" >/dev/null 2>&1 || true
+        adb_cmd shell am force-stop "$target_package" >/dev/null 2>&1 || true
         sleep 3
         rm -f "${output_tmp}"
         attempt=$((attempt + 1))
@@ -276,6 +297,11 @@ run_single_instrumentation() {
       rm -f "$output_tmp"
       return 1
     fi
+    if [ "$SMOKE_REQUIRE_ALL_TESTS" = true ] && ! verify_class_results "$output_tmp" "$test_class"; then
+      echo "Skipped or incomplete instrumentation results for $test_class."
+      rm -f "$output_tmp"
+      return 1
+    fi
     rm -f "${output_tmp}"
     return 0
   done
@@ -284,11 +310,25 @@ run_single_instrumentation() {
   return 1
 }
 
+run_library_tests() {
+  local module="$1" package="$2" selected="$3" test_class
+  [ -n "$selected" ] || return 0
+  local apk="$module/build/outputs/apk/androidTest/debug/${module##*/}-debug-androidTest.apk"
+  local -a classes
+  # Android library test APKs contain both the code under test and their own runner.
+  adb_install_with_retry "$module test APK" install -r -d -t "$apk"
+  IFS=',' read -r -a classes <<< "$selected"
+  for test_class in "${classes[@]}"; do
+    run_single_instrumentation "$package/androidx.test.runner.AndroidJUnitRunner" "$test_class" false "$package"
+  done
+}
+
 run_instrumentation() {
   local instrumentation
   local classes_payload
   local run_alarms_last=false
-  instrumentation="$(adb_cmd shell pm list instrumentation | tr -d '\r' | grep "${APP_ID}" | head -n 1 | sed -E 's/^instrumentation:([^ ]+) .*/\1/')"
+  instrumentation="$(adb_cmd shell pm list instrumentation | tr -d '\r' |
+    awk -v target="(target=$APP_ID)" '$2 == target && !found { sub(/^instrumentation:/, "", $1); print $1; found = 1 }')"
   if [ -z "${instrumentation}" ]; then
     echo "Unable to resolve instrumentation target for ${APP_ID}."
     adb_cmd shell pm list instrumentation || true
@@ -318,6 +358,9 @@ run_instrumentation() {
     echo "Running class: ${test_class}"
     run_single_instrumentation "${instrumentation}" "${test_class}"
   done
+
+  run_library_tests core/data com.ytone.longcare.core.data.test "$SMOKE_DATA_TEST_CLASSES"
+  run_library_tests feature/photoupload com.ytone.longcare.feature.photoupload.test "$SMOKE_PHOTOUPLOAD_TEST_CLASSES"
 
   # Grant reminder access only after the permission and fallback tests have run.
   if [ "$run_alarms_last" = true ]; then

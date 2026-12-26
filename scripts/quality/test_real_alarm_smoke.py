@@ -18,7 +18,7 @@ def completed(mode):
 
 
 class RealAlarmSmokeTest(unittest.TestCase):
-    def run_smoke(self, output="", *, enabled=True, classes=f"{ALARM},{OTHER}", serial="emulator-5554"):
+    def run_smoke(self, output="", *, enabled=True, classes=f"{ALARM},{OTHER}", serial="emulator-5554", **options):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             for name in ("debug/app-debug.apk", "androidTest/debug/app-debug-androidTest.apk"):
@@ -31,22 +31,55 @@ echo "$*" >> calls
 case "$*" in
   *"getprop ro.build.version.sdk") echo 36 ;;
   *"getprop sys.boot_completed") echo 1 ;;
-  *"pm list instrumentation") echo "instrumentation:com.ytone.longcare.test/Runner (target=com.ytone.longcare)" ;;
+  *"pm list instrumentation")
+    echo "instrumentation:com.ytone.longcare.core.data.test/Runner (target=com.ytone.longcare.core.data.test)"
+    echo "instrumentation:com.ytone.longcare.test/Runner (target=com.ytone.longcare)" ;;
   *"am instrument "*)
     if [[ "$*" == *"runRealAlarm true"* ]]; then cat result; fi
-    echo "OK (8 tests)" ;;
+    while [[ "$1" != class ]]; do shift; done
+    echo "INSTRUMENTATION_STATUS: class=$2"
+    echo "INSTRUMENTATION_STATUS: test=example"
+    echo "INSTRUMENTATION_STATUS: numtests=${FAKE_TOTAL:-1}"
+    echo "INSTRUMENTATION_STATUS_CODE: ${FAKE_STATUS:-0}"
+    echo "OK (1 test)" ;;
 esac
 """)
             adb.chmod(0o755)
             (work / "result").write_text(output)
             env = dict(PATH=os.environ["PATH"], HOME=directory, ADB_BIN=str(adb),
                        ANDROID_SERIAL=serial, SMOKE_TEST_CLASSES=classes,
-                       SMOKE_POST_BOOT_STABILIZATION_SECS="0")
+                       SMOKE_POST_BOOT_STABILIZATION_SECS="0", **options)
             if enabled:
                 env["SMOKE_RUN_REAL_ALARMS"] = "true"
             result = subprocess.run(["bash", str(RUNNER)], cwd=work, env=env,
                                     capture_output=True, text=True, timeout=10)
             return result, (work / "calls").read_text()
+
+    def test_library_apks_use_separate_targets_before_real_alarms(self):
+        workflow = (ROOT / ".github/workflows/android-ci.yml").read_text()
+        self.assertIn("SMOKE_REQUIRE_ALL_TESTS: 'true'", workflow)
+        result, calls = self.run_smoke(
+            completed("home") + completed("lock_screen"), SMOKE_REQUIRE_ALL_TESTS="true",
+            SMOKE_DATA_TEST_CLASSES="DbLifecycle,DbMigration", SMOKE_PHOTOUPLOAD_TEST_CLASSES="Overlay")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn(f"class {OTHER} com.ytone.longcare.test/Runner", calls)
+        for module, tests in (("core/data", ["DbLifecycle", "DbMigration"]), ("feature/photoupload", ["Overlay"])):
+            self.assertIn(f":{module.replace('/', ':')}:assembleDebugAndroidTest", workflow)
+            apk = f"{module}/build/outputs/apk/androidTest/debug/{module.split('/')[-1]}-debug-androidTest.apk"
+            self.assertEqual(1, calls.count(apk))
+            for test in tests:
+                call = f"class {test} com.ytone.longcare.{module.replace('/', '.')}.test/androidx.test.runner.AndroidJUnitRunner"
+                self.assertLess(calls.index(apk), calls.index(call))
+                self.assertLess(calls.index(call), calls.index("pm grant"))
+
+    def test_strict_ci_rejects_skipped_and_incomplete_classes_even_with_ok_summary(self):
+        for options in (dict(FAKE_STATUS="-3"), dict(FAKE_STATUS="-4"), dict(FAKE_TOTAL="0"), dict(FAKE_TOTAL="2")):
+            with self.subTest(options=options):
+                result, calls = self.run_smoke(classes=OTHER, SMOKE_REQUIRE_ALL_TESTS="true", **options)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("Skipped or incomplete", result.stdout)
+                self.assertNotIn("core/data/", calls)
+                self.assertNotIn("feature/photoupload/", calls)
 
     def test_ci_runs_both_alarms_after_other_classes(self):
         workflow = (ROOT / ".github/workflows/android-ci.yml").read_text()
