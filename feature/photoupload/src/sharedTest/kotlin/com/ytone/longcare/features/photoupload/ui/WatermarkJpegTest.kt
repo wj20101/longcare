@@ -50,6 +50,14 @@ class WatermarkJpegTest {
     }
 
     @Test fun logoOrientationAndEveryTimeAndCoordinateGlyphSurviveFinalJpegEncoding() = runBlocking {
+        verifyFinalJpeg(reserveOrderFile = false)
+    }
+
+    @Test fun orderPhotoWritesTheWatermarkedJpegToItsReservationWithoutNavigation() = runBlocking {
+        verifyFinalJpeg(reserveOrderFile = true)
+    }
+
+    private suspend fun verifyFinalJpeg(reserveOrderFile: Boolean) {
         val base = ApplicationProvider.getApplicationContext<Context>()
         val stamp = CaptureStamp("2026-11-06 11:11:12", LocationResult(30.987654321098765, 120.12345678901234, "test"))
         val coordinates = "120.12345678901234,30.987654321098766"
@@ -87,23 +95,29 @@ class WatermarkJpegTest {
             val height = maxOf(if (scale == 1f) 800 else 1024, root.height + 56)
             val front = scale == 2f
             val pipeline = UnifiedImagePipeline(context, Dispatchers.IO)
+            val reserved = if (reserveOrderFile) {
+                pipeline.reservedWatermarkFile(java.util.UUID.randomUUID().toString())
+            } else null
             var delivered: File? = null
-            takePhoto(context, data, preview, lifecycle = cameraPage.lifecycle, captureImage = { input, prepareWatermark ->
-                // This logo finishes loading while the shutter is waiting for a location.
-                if (scale == 1.4f) preview.setImageDrawable(loadedLogo)
-                assertTrue(prepareWatermark())
-                // CameraX may complete after the preview has changed.
-                preview.setImageDrawable(null)
-                writeCameraImage(input, width, height, front)
-                stamp
-            }, processCapturedImage = { request ->
-                pipeline.processWatermarkedCapture(request)
-            }) { image ->
+            takePhoto(
+                context, data, preview, lifecycle = cameraPage.lifecycle, reservedOutput = reserved,
+                captureImage = { input, prepareWatermark ->
+                    // This logo finishes loading while the shutter is waiting for a location.
+                    if (scale == 1.4f) preview.setImageDrawable(loadedLogo)
+                    assertTrue(prepareWatermark())
+                    // CameraX may complete after the preview has changed.
+                    preview.setImageDrawable(null)
+                    writeCameraImage(input, width, height, front)
+                    stamp
+                },
+                processCapturedImage = { request -> pipeline.processWatermarkedCapture(request) },
+            ) { image ->
+                assertNull("An order photo must stay with Room", reserved)
                 assertNull(delivered)
                 delivered = image
                 true
             }
-            val photo = requireNotNull(delivered)
+            val photo = reserved ?: requireNotNull(delivered)
             assertTrue(photo.isFile)
             try {
                 val jpeg = BitmapFactory.decodeFile(photo.absolutePath)
@@ -118,13 +132,14 @@ class WatermarkJpegTest {
                 assertRenderedText(reference.coordinatesTextView, coordinates, jpeg, 26 + coordinateRect.left, top + coordinateRect.top)
                 val folder = System.getProperty("watermark.verification.dir")?.let(::File)
                     ?: context.getExternalFilesDir("watermark-verification")
-                if (folder != null) {
+                if (folder != null && !reserveOrderFile) {
                     folder.mkdirs()
                     photo.copyTo(File(folder, "watermark-api${Build.VERSION.SDK_INT}-font${scale}.jpg"), overwrite = true)
                 }
                 jpeg.recycle()
             } finally {
                 expectedLogo.recycle()
+                if (reserved != null) pipeline.discardStagingFile(reserved)
                 photo.delete()
             }
         }

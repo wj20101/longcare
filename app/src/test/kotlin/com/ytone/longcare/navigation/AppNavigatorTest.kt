@@ -253,6 +253,12 @@ class AppNavigatorTest {
         assertEquals(2, nav.backStack.size)
     }
 
+    @Test fun cameraWithoutACallerDoesNotAcknowledgeAPhoto() {
+        val nav = navigator(camera)
+        assertFalse(nav.page().returnResult(NavigationConstants.CAPTURED_IMAGE_URI_KEY, "file://unclaimed"))
+        assertEquals(camera, nav.top().route)
+    }
+
     @Test fun cameraWithMissingCallerClosesWithoutDeliveringToAnotherPage() {
         val nav = navigator()
         val home = nav.top()
