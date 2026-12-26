@@ -1,5 +1,7 @@
 package com.ytone.longcare.features.photoupload.ui
 
+import kotlinx.coroutines.CancellationException
+import android.media.ExifInterface
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -86,13 +88,13 @@ class WatermarkJpegTest {
             val front = scale == 2f
             val pipeline = UnifiedImagePipeline(context, Dispatchers.IO)
             var delivered: File? = null
-            takePhoto(context, data, preview, isFrontCamera = front, lifecycle = cameraPage.lifecycle, captureImage = { input, prepareWatermark ->
+            takePhoto(context, data, preview, lifecycle = cameraPage.lifecycle, captureImage = { input, prepareWatermark ->
                 // This logo finishes loading while the shutter is waiting for a location.
                 if (scale == 1.4f) preview.setImageDrawable(loadedLogo)
                 assertTrue(prepareWatermark())
                 // CameraX may complete after the preview has changed.
                 preview.setImageDrawable(null)
-                writeCameraImage(input, width, height)
+                writeCameraImage(input, width, height, front)
                 stamp
             }, processCapturedImage = { request ->
                 pipeline.processWatermarkedCapture(request)
@@ -134,7 +136,7 @@ class WatermarkJpegTest {
         lateinit var published: File
         val job = launch {
             val caller = currentCoroutineContext()
-            takePhoto(context, WatermarkData("服务后", "", "", ""), null, false, cameraPage.lifecycle,
+            takePhoto(context, WatermarkData("服务后", "", "", ""), null, cameraPage.lifecycle,
                 captureImage = { file, prepareWatermark ->
                     assertTrue(prepareWatermark())
                     writeCameraImage(file, 480, 320)
@@ -159,7 +161,7 @@ class WatermarkJpegTest {
         watermark.eraseColor(Color.RED)
         Canvas(watermark).drawRect(192f, 112f, 240f, 160f, Paint().apply { color = Color.BLUE })
         val pipeline = UnifiedImagePipeline(context, Dispatchers.IO)
-        val photo = pipeline.processWatermarkedCapture(WatermarkedCaptureRequest(input, watermark, 20f, 10f, false))
+        val photo = pipeline.processWatermarkedCapture(WatermarkedCaptureRequest(input, watermark, 20f, 10f))
         try {
             val jpeg = BitmapFactory.decodeFile(photo.path)
             val topLeft = jpeg.getPixel(25, 35)
@@ -170,7 +172,55 @@ class WatermarkJpegTest {
         } finally { photo.delete() }
     }
 
-    private fun writeCameraImage(input: File, width: Int, height: Int) {
+    @Test fun interruptedOrderEncodingLeavesTheCameraOriginalForRecovery() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pipeline = UnifiedImagePipeline(context, Dispatchers.IO)
+        val destination = pipeline.reservedWatermarkFile(java.util.UUID.randomUUID().toString())
+        lateinit var original: File
+        try {
+            val interruption = runCatching {
+                takePhoto(context, WatermarkData("服务中", "", "", ""), null, cameraPage.lifecycle, reservedOutput = destination,
+                    captureImage = { file, prepare ->
+                        assertTrue(prepare())
+                        original = file
+                        writeCameraImage(file, 480, 320, false)
+                        CaptureStamp("2026-11-06 11:11:12", LocationResult(30.0, 120.0, "test"))
+                    }, processCapturedImage = { request ->
+                        pipeline.processWatermarkedCapture(request.copy(recordEncoding = { _, _ ->
+                            throw CancellationException("Encoding interrupted")
+                        }))
+                    }) { error("Order photo returned through navigation") }
+            }.exceptionOrNull()
+            assertTrue(interruption is CancellationException)
+            assertTrue(original.isFile && original.length() > 0)
+            assertFalse(destination.exists())
+        } finally { pipeline.discardStagingFile(destination) }
+    }
+
+    @Test fun rejectedNavigationResultDeletesTheFinishedPhoto() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pipeline = UnifiedImagePipeline(context, Dispatchers.IO)
+        var rejected: File? = null
+        takePhoto(
+            context = context,
+            watermarkData = WatermarkData("服务前", "", "", ""),
+            previewLogo = null,
+            lifecycle = cameraPage.lifecycle,
+            captureImage = { input, prepare ->
+                assertTrue(prepare())
+                writeCameraImage(input, 320, 480, false)
+                CaptureStamp("2026-11-06 11:11:12", LocationResult(30.0, 120.0, "test"))
+            },
+            processCapturedImage = { pipeline.processWatermarkedCapture(it) },
+        ) { photo ->
+            assertTrue(photo.isFile)
+            rejected = photo
+            false
+        }
+        assertFalse(requireNotNull(rejected).exists())
+    }
+
+    private fun writeCameraImage(input: File, width: Int, height: Int, front: Boolean = false) {
         val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         source.eraseColor(Color.WHITE)
         Canvas(source).apply {
@@ -179,6 +229,12 @@ class WatermarkJpegTest {
         }
         input.outputStream().use { assertTrue(source.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
         source.recycle()
+        if (front) {
+            ExifInterface(input.absolutePath).apply {
+                setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_FLIP_HORIZONTAL.toString())
+                saveAttributes()
+            }
+        }
     }
 
     private fun assertLogoInPhoto(logo: Bitmap, photo: Bitmap, left: Int, top: Int) {

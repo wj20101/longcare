@@ -15,6 +15,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
 import org.json.JSONObject
+import com.ytone.longcare.model.photoOwner
 import java.security.SecureRandom
 import java.io.IOException
 import javax.inject.Inject
@@ -42,6 +43,10 @@ class RequestInterceptor @Inject constructor(
         if (expectedLogin != null && (snapshot.accountSession !== expectedLogin || snapshot.user == null)) {
             throw IOException("Location request login changed")
         }
+        val attempt = request.tag(SinglePostAttempt::class.java)
+        if (attempt != null && (snapshot.generation != attempt.generation || snapshot.user?.photoOwner() != attempt.owner)) {
+            throw IOException("POST session ended")
+        }
         val encrypted = try {
             val key = generateRandomString(32)
             val builder = request.newBuilder()
@@ -68,7 +73,14 @@ class RequestInterceptor @Inject constructor(
                 }
 
                 val payload = JSONObject().put("ParamJsonString", encryptRequest(key, requestBodyBytes))
-                builder.method(request.method, payload.toString().toRequestBody(contentType))
+                val encryptedBody = payload.toString().toRequestBody(contentType)
+                val body = attempt?.singleUse(encryptedBody) {
+                    val current = userSessionRepository.sessionSnapshot.value
+                    if (current.generation != attempt.generation || current.user?.photoOwner() != attempt.owner) {
+                        throw IOException("POST session ended before writing")
+                    }
+                } ?: encryptedBody
+                builder.method(request.method, body)
             }
             builder.build()
         } catch (e: CancellationException) {

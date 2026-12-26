@@ -1,5 +1,10 @@
 package com.ytone.longcare.domain.order
 
+import com.ytone.longcare.model.LocationResult
+import com.ytone.longcare.model.PhotoCheckout
+import com.ytone.longcare.model.OrderImageEntity
+import com.ytone.longcare.model.ElderBindingResult
+import com.ytone.longcare.model.UserSessionSnapshot
 import com.ytone.longcare.model.result.ApiResult
 import com.ytone.longcare.model.EndOrderResultModel
 import com.ytone.longcare.model.OrderKey
@@ -62,35 +67,18 @@ interface OrderRepository {
         latitude: String = ""
     ): ApiResult<Unit>
 
-    /**
-     * 添加开始老人照片
-     * @param orderId 订单号
-     * @param userImgList 用户图片集合
-     */
-    suspend fun upUserStartImg(orderId: Long, userImgList: List<String>): ApiResult<Unit>
+    /** Bind the uploaded elder photo once. Only an explicit retry can reclaim a rejected or unsent request. */
+    suspend fun upUserStartImg(
+        photo: OrderImageEntity, key: String, session: UserSessionSnapshot, retryRejected: Boolean,
+    ): ElderBindingResult
 
-    /**
-     * 结束订单服务（NFC签退）
-     * @param orderId 订单号
-     * @param nfcDeviceId NFC设备ID
-     * @param projectIdList 完成的服务项目ID集合
-     * @param beginImgList 开始图片集合
-     * @param centerImgList 服务中图片集合
-     * @param endImageList 结束图片集合
-     * @param longitude 经度
-     * @param latitude 纬度
-     * @param endType 结束类型：1=正常结束，2=提前结束
-     */
+    /** Submit exactly the frozen care-photo manifest under its original account. */
     suspend fun endOrder(
-        orderId: Long,
+        checkout: PhotoCheckout,
         nfcDeviceId: String,
         projectIdList: List<Int>,
-        beginImgList: List<String>,
-        centerImgList: List<String>,
-        endImageList: List<String>,
-        longitude: String = "",
-        latitude: String = "",
-        endType: Int = 1
+        location: LocationResult,
+        endType: Int,
     ): ApiResult<EndOrderResultModel>
 
     /**

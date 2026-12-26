@@ -1,5 +1,7 @@
 package com.ytone.longcare.features.identification.vm
 
+import com.ytone.longcare.model.OrderKey
+
 import com.ytone.longcare.domain.faceauth.model.FaceVerifyError
 import com.ytone.longcare.domain.faceauth.model.FaceVerifyResult
 
@@ -38,7 +40,9 @@ sealed class PhotoUploadState {
 
     data object Uploading : PhotoUploadState()
 
-    data object Success : PhotoUploadState()
+    data class Success(val order: OrderKey, val photoId: Long, val generation: Long) : PhotoUploadState()
+
+    data object NeedsReview : PhotoUploadState()
 
     data class Error(val message: String) : PhotoUploadState()
 }

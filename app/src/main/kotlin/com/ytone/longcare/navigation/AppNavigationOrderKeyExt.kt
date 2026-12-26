@@ -30,8 +30,8 @@ fun AppNavigator.navigateToServiceCountdown(orderKey: OrderKey, projectIdList: L
     navigateToServiceCountdown(orderKey.toOrderNavParams(), projectIdList)
 }
 
-fun AppNavigator.navigateToEndServiceSelection(orderKey: OrderKey, endType: Int, projectIdList: List<Int> = emptyList()) {
-    navigateToEndServiceSelection(orderKey.toOrderNavParams(), endType, projectIdList)
+fun AppNavigator.navigateToEndServiceSelection(orderKey: OrderKey, endType: Int, projectIdList: List<Int>, photoOwner: String) {
+    navigateToEndServiceSelection(orderKey.toOrderNavParams(), endType, projectIdList, photoOwner)
 }
 
 fun AppNavigator.navigateToServiceComplete(orderKey: OrderKey, serviceCompleteData: ServiceCompleteData) {

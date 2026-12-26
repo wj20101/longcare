@@ -201,7 +201,33 @@ class ContinuousLocationDiagnosticsTest {
         val fields = reports.single().extras
         assertFalse(fields.containsKey("networkType"))
         assertFalse(fields.containsKey("networkFailureKind"))
+        assertFalse(fields.containsKey("authFailureKind"))
         assertFalse(fields.containsKey("sdkDetailCode"))
+    }
+
+    @Test fun `allowlisted AMap auth failure kind is extracted without leaking key or SHA1 detail`() {
+        val delivered = actualReports("2147483647")
+        val actual = ContinuousLocationDiagnostics("12345678-1234-1234-1234-123456789012", 30_000L,
+            runtimeSnapshot = { mapOf(
+                "clientPurpose" to "service_action",
+                "backgroundPolicy" to "bg=1,ds=1,lps=0",
+                "androidApi" to 36, "appVersionCode" to 82L, "amapSdkVersion" to "11.3.101",
+                "networkAvailable" to true, "networkValidated" to true, "networkTransport" to "WIFI",
+                "deviceIdle" to false, "deviceLightIdle" to false, "screenOn" to true,
+                "powerSave" to false, "batteryExempt" to false,
+            ) }, elapsedRealtime = { now },
+        )
+        val raw = location(AMapLocation.ERROR_CODE_UNKNOWN)
+        every { raw.errorInfo } returns "auth fail key=5f996faf32112e9261bb6051d5abd3aa"
+        every { raw.locationDetail } returns "auth fail:USER_KEY_RECYCLED#SHA1#9D:E7:9B#gsid#123#0701"
+        actual.onLocation(raw, 3_000L)
+        val report = delivered.single()
+        assertEquals("USER_KEY_RECYCLED", report.fields["authFailureKind"])
+        assertEquals("0701", report.fields["sdkDetailCode"])
+        assertTrue(requireNotNull(report.message).length <= 950)
+        assertTrue(report.fields.size <= 30)
+        assertFalse(report.message.orEmpty().contains("5f996faf32112e9261bb6051d5abd3aa"))
+        assertFalse(report.message.orEmpty().contains("9D:E7:9B"))
     }
 
     @Test fun `diagnostic getters failing never prevent failure reporting or recovery`() {

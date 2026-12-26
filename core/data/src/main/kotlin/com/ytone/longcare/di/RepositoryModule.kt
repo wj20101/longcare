@@ -1,5 +1,7 @@
 package com.ytone.longcare.di
 
+import com.ytone.longcare.domain.repository.OrderPhotoCheckout
+import com.ytone.longcare.domain.repository.OrderPhotoStore
 import com.ytone.longcare.common.network.SessionInvalidationHandler
 import com.ytone.longcare.data.repository.DefaultSessionInvalidationHandler
 import com.ytone.longcare.data.repository.DefaultUserSessionRepository
@@ -100,4 +102,10 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindOrderImageRepository(impl: ImageRepository): OrderImageRepository
+
+    @Binds
+    abstract fun bindOrderPhotoCheckout(impl: ImageRepository): OrderPhotoCheckout
+
+    @Binds
+    abstract fun bindOrderPhotoStore(impl: ImageRepository): OrderPhotoStore
 }

@@ -2,13 +2,16 @@ package com.ytone.longcare.data.cos.repository
 
 import android.net.Uri
 import com.tencent.cos.xml.CosXmlService
+import com.tencent.cos.xml.model.`object`.HeadObjectResult
 import com.ytone.longcare.api.LongCareApiService
 import com.ytone.longcare.model.CosConfig
+import com.ytone.longcare.model.CosStorageException
 import com.ytone.longcare.model.SaveFileParamModel
 import com.ytone.longcare.model.UploadParams
 import com.ytone.longcare.model.result.ApiResult
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
@@ -58,6 +61,31 @@ class CosObjectOperationDelegateTest {
             assertEquals("private/service/photo.jpg", result.key)
             coVerify(exactly = 0) { apiService.getFileUrl(any()) }
         }
+
+    @Test
+    fun `reserved photo PUT uses its original key and checks the current session after prefix rotation`() = runTest {
+        val checked = mutableListOf<Long>()
+        val delegate = CosObjectOperationDelegate(apiService, UnconfinedTestDispatcher(testScheduler), "test",
+            getCosService = { cosService }, getValidCosConfig = { config.copy(fileKeyPre = "new/") },
+            clearCache = {}, checkPhotoSession = { checked.add(it) })
+        val result = delegate.uploadFile(UploadParams(fileUri = Uri.fromFile(File("photo.jpg")).toString(),
+            key = "old/photo.jpg", folderType = 13, photoSessionGeneration = 7))
+        assertTrue(result.success)
+        assertEquals("old/photo.jpg", result.key)
+        assertEquals(listOf(7L), checked)
+        verify(exactly = 1) { cosService.putObject(match { it.cosPath == "old/photo.jpg" }) }
+    }
+
+    @Test
+    fun `HEAD verifies the original object and missing length cannot trigger a replacement PUT`() = runTest {
+        val delegate = createDelegate()
+        val response = HeadObjectResult().apply { headers = mapOf("content-length" to listOf("123")) }
+        every { cosService.headObject(any()) } returns response
+        assertEquals(123L, delegate.getFileSize("old/photo.jpg", 7))
+        response.headers = emptyMap()
+        assertTrue(runCatching { delegate.getFileSize("old/photo.jpg", 7) }.exceptionOrNull() is CosStorageException)
+        verify(exactly = 2) { cosService.headObject(match { it.cosPath == "old/photo.jpg" }) }
+    }
 
     @Test
     fun `sales upload uses the sales service and its key prefix instead of service photos`() =

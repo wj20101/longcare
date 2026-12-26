@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.amap.api.location.AMapLocation
 import com.ytone.longcare.common.diagnostics.DiagnosticCategory
 import com.ytone.longcare.common.diagnostics.DiagnosticEventTracker
+import com.ytone.longcare.features.location.manager.amapAuthFailureKind
 import java.util.Locale
 
 /** Business event catalog; policy and delivery are owned by DiagnosticEventTracker. */
@@ -170,7 +171,9 @@ internal class ContinuousLocationDiagnostics(
             // The aggregate survives successful callbacks; this is observation time, not outage time.
             "observationDurationMs" to (now - state.startedAt).coerceAtLeast(0L),
             "stage" to stage,
-        ) + state.evidence.filterKeys { it == "networkFailureKind" || it == "sdkDetailCode" } + mapOf(
+        ) + state.evidence.filterKeys {
+            it == "networkFailureKind" || it == "authFailureKind" || it == "sdkDetailCode"
+        } + mapOf(
             "intervalMs" to state.intervalMs,
             "httpTimeoutMs" to httpTimeoutMs,
         ) + read(runtimeSnapshot).orEmpty() + state.evidence
@@ -189,9 +192,12 @@ internal class ContinuousLocationDiagnostics(
     }
 
     private fun evidence(raw: AMapLocation): Map<String, Any> = buildMap {
-        val detail = listOfNotNull(read { raw.errorInfo }, read { raw.locationDetail })
+        val errorInfo = read { raw.errorInfo }
+        val locationDetail = read { raw.locationDetail }
+        val detail = listOfNotNull(errorInfo, locationDetail)
             .joinToString("\n") { it.take(MAX_DETAIL_LENGTH) }
         NETWORK_FAILURE.find(detail)?.groupValues?.get(1)?.let { put("networkFailureKind", it) }
+        amapAuthFailureKind(errorInfo, locationDetail)?.let { put("authFailureKind", it) }
         SDK_DETAIL_CODE.find(detail)?.groupValues?.get(1)?.let { put("sdkDetailCode", it) }
         read { raw.locationQualityReport }?.let { quality ->
             read { quality.networkType }?.uppercase(Locale.ROOT)?.takeIf { it in NETWORK_TYPES }

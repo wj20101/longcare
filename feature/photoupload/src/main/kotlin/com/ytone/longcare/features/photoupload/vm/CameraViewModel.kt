@@ -1,5 +1,8 @@
 package com.ytone.longcare.features.photoupload.vm
 
+import com.ytone.longcare.domain.repository.OrderPhotoOutput
+import com.ytone.longcare.model.OrderPhotoTarget
+import com.ytone.longcare.domain.repository.OrderPhotoStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ytone.longcare.common.image.UnifiedImagePipeline
@@ -45,6 +48,7 @@ class CameraViewModel @Inject constructor(
     private val locationFacade: LocationFacade,
     private val imagePipeline: UnifiedImagePipeline,
     private val sessions: UserSessionRepository,
+    private val photos: OrderPhotoStore,
 ) : ViewModel() {
     private val _location = MutableStateFlow<CameraLocationState>(CameraLocationState.Loading)
     val location = _location.asStateFlow()
@@ -117,6 +121,9 @@ class CameraViewModel @Inject constructor(
         }.also { locationRequest = it }
     }
 
+    internal suspend fun captureOrderPhoto(target: OrderPhotoTarget, write: suspend OrderPhotoOutput.(String) -> Unit) =
+        photos.capture(target, write)
+
     internal suspend fun awaitCountdown(delaySeconds: Int, onCountdownTick: (Int) -> Unit) {
         ensureCameraSession()
         for (seconds in delaySeconds downTo 1) {
@@ -151,7 +158,7 @@ class CameraViewModel @Inject constructor(
         return null
     }
 
-    private fun checkedStamp(sample: LocationResult): CaptureStamp? {
+    internal fun checkedStamp(sample: LocationResult): CaptureStamp? {
         val stamp = CaptureStamp(updateTime(), sample)
         val usable = locationFacade.isUsable(sample)
         ensureCameraSession()

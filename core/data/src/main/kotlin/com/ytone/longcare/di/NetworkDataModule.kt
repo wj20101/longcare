@@ -1,5 +1,6 @@
 package com.ytone.longcare.di
 
+import com.ytone.longcare.network.interceptor.SinglePostAttempt
 import android.app.Application
 import android.content.Context
 import android.net.Uri
@@ -140,7 +141,12 @@ object NetworkDataModule {
         runtimeConfigProvider: RuntimeConfigProvider,
         sessionInvalidationHandler: SessionInvalidationHandler,
     ): Retrofit {
-        return Retrofit.Builder().baseUrl(runtimeConfigProvider.baseUrl).client(okHttpClient)
+        val singlePostClient = okHttpClient.newBuilder().retryOnConnectionFailure(false).followRedirects(false).build()
+        return Retrofit.Builder().baseUrl(runtimeConfigProvider.baseUrl).callFactory { request ->
+            val attempt = request.tag(SinglePostAttempt::class.java)
+            val client = if (attempt == null) okHttpClient else singlePostClient
+            client.newCall(request)
+        }
             .addCallAdapterFactory(ApiResultCallAdapterFactory(sessionInvalidationHandler))
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()

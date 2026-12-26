@@ -1,8 +1,6 @@
 package com.ytone.longcare.features.servicecountdown.vm
 
 import com.ytone.longcare.model.ServiceOrderStateModel
-import com.ytone.longcare.model.ImageTask
-import com.ytone.longcare.model.ImageTaskType
 import com.ytone.longcare.features.servicecountdown.model.ServiceCountdownState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,7 +8,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class ServiceCountdownStateHolder {
     val countdownState = MutableStateFlow(ServiceCountdownState.RUNNING)
     val formattedTime = MutableStateFlow("12:00:00")
-    val uploadedImages = MutableStateFlow<Map<ImageTaskType, List<ImageTask>>>(emptyMap())
     val orderStateError = MutableStateFlow<ServiceOrderStateModel?>(null)
 
     var countdownJob: Job? = null

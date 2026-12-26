@@ -7,4 +7,5 @@
     <string name="photo_watermark_unknown_elder">未知老人</string>
     <string name="photo_cloud_upload_failed">图片上传失败，请稍后重试</string>
     <string name="photo_image_processing_failed">图片处理失败，请重新拍摄</string>
+    <string name="photo_category_limit">每类服务照片最多上传 %1$d 张</string>
 </resources>

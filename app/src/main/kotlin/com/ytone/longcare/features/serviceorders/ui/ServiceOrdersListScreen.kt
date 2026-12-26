@@ -1,5 +1,7 @@
 package com.ytone.longcare.features.serviceorders.ui
 
+import com.ytone.longcare.features.maindashboard.vm.MainDashboardViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHost
@@ -28,7 +30,8 @@ enum class ServiceOrderType {
 fun ServiceOrdersListScreen(
     actions: ServiceOrdersListActions,
     orderType: ServiceOrderType,
-    todayOrderViewModel: TodayOrderViewModel
+    todayOrderViewModel: TodayOrderViewModel,
+    dashboard: MainDashboardViewModel = hiltViewModel(),
 ) {
     val todayOrderList by todayOrderViewModel.todayOrderListState.collectAsStateWithLifecycle()
     val uiMessages by todayOrderViewModel.uiMessages.collectAsStateWithLifecycle()
@@ -38,6 +41,13 @@ fun ServiceOrdersListScreen(
         messages = uiMessages,
         snackbarHostState = snackbarHostState,
         onConsumed = todayOrderViewModel::consumeUiMessage,
+    )
+
+    val planMessages by dashboard.uiMessages.collectAsStateWithLifecycle()
+    UiMessageSnackbarEffect(
+        messages = planMessages,
+        snackbarHostState = snackbarHostState,
+        onConsumed = dashboard::consumeUiMessage,
     )
 
     CustomBackHandler(customAction = actions.onNavigateBack)
@@ -68,7 +78,8 @@ fun ServiceOrdersListScreen(
             emptySubtitle = emptySubtitle,
             filteredOrders = filteredOrders,
             showDisabilityLevel = orderType == ServiceOrderType.PENDING_CARE_PLANS,
-            actions = actions
+            actions = actions,
+            resolveOrder = dashboard::resolveOrder,
         )
         SnackbarHost(
             hostState = snackbarHostState,

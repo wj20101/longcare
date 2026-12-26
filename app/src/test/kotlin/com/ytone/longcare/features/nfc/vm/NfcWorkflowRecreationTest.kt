@@ -1,5 +1,6 @@
 package com.ytone.longcare.features.nfc.vm
 
+import com.ytone.longcare.model.CheckoutPreparation
 import android.os.SystemClock
 import com.ytone.longcare.R
 import com.ytone.longcare.common.event.AppEvent
@@ -37,10 +38,9 @@ class NfcWorkflowRecreationTest {
     private val facade = mockk<LocationFacade>()
     private val lifecycle = mockk<ServiceOrderLifecycle>(relaxed = true)
     private val countdown = mockk<ServiceCountdownSystemGateway>(relaxed = true)
-    private val images = nfcTestImageRepository()
+    private val images = readyCheckouts()
     private val key = OrderKey(1)
-    private val endInfo = EndOderInfo(projectIdList = listOf(7), beginImgList = listOf("before"),
-        centerImgList = listOf("middle"), endImgList = listOf("after"))
+    private val endInfo = EndOderInfo(projectIdList = listOf(7), photoOwner = checkoutActor.owner)
     private val sample = LocationResult(31.0, 121.0, "test", 10f, "GCJ02", 5, 1,
         locationTime = System.currentTimeMillis(), receivedAt = System.currentTimeMillis(),
         receivedElapsedRealtime = 1_000L)
@@ -59,7 +59,7 @@ class NfcWorkflowRecreationTest {
         coEvery { orders.checkOrder(any(), any(), any(), any()) } returns ApiResult.Success(Unit)
         coEvery { orders.bindLocation(any(), any(), any(), any()) } returns ApiResult.Success(Unit)
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Failure(3005, "confirm")
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } returns
             ApiResult.Success(EndOrderResultModel(60))
         val text = mockk<ResourceTextResolver> {
             every { text(any()) } returns "message"
@@ -123,7 +123,7 @@ class NfcWorkflowRecreationTest {
         runCurrent()
         assertEquals("location interrupted", (vm.uiState.value as NfcSignInUiState.Error).message)
         coVerify(exactly = 1) { orders.checkEndOrder(any(), any()) }
-        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any()) }
 
         var locations = 0
         val location = CompletableDeferred<LocationRequestResult>()
@@ -143,8 +143,7 @@ class NfcWorkflowRecreationTest {
         assertEquals(1, locations)
         coVerify(exactly = 2) { orders.checkEndOrder(1, listOf(7)) }
         coVerify(exactly = 1) {
-            orders.endOrder(1, "tag", listOf(7), listOf("before"), listOf("middle"), listOf("after"),
-                "121.0", "31.0", 1)
+            orders.endOrder(testCheckout(key), "tag", listOf(7), sample, 1)
         }
     }
 
@@ -163,14 +162,13 @@ class NfcWorkflowRecreationTest {
         vm.retryLocation { error("confirmation must precede location acquisition") }
         runCurrent()
         val confirmation = vm.uiState.value as NfcSignInUiState.ShowConfirmDialog
-        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any()) }
         vm.confirmEndOrder(confirmation.endOrderParams) { LocationRequestResult.Coordinates(sample) }
         runCurrent()
         assertTrue(vm.uiState.value is NfcSignInUiState.Success)
         coVerify(exactly = 2) { orders.checkEndOrder(1, listOf(7)) }
         coVerify(exactly = 1) {
-            orders.endOrder(1, "tag", listOf(7), listOf("before"), listOf("middle"), listOf("after"),
-                "121.0", "31.0", 2)
+            orders.endOrder(testCheckout(key), "tag", listOf(7), sample, 2)
         }
     }
 
@@ -188,32 +186,35 @@ class NfcWorkflowRecreationTest {
             assertEquals(NfcSignInUiState.Initial, vm.uiState.value)
         }
         coVerify(exactly = 2) { orders.checkEndOrder(any(), any()) }
-        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `photo read interrupted by recreation retains confirmed end data for an explicit fresh retry`() = runTest {
         var reads = 0
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
-        coEvery { images.getImagesByOrderId(key) } coAnswers {
-            if (++reads == 1) awaitCancellation()
-            uploadedNfcPhotos(key.orderId)
+        val firstRead = CompletableDeferred<Unit>()
+        coEvery { images.prepare(key, checkoutActor) } coAnswers {
+            if (++reads == 1) firstRead.await()
+            CheckoutPreparation.Ready(testCheckout(key))
         }
         observe(SignInMode.END_ORDER)
         scan()
         assertEquals(NfcSignInUiState.Loading(NfcLoadingReason.CHECKING_INFORMATION), vm.uiState.value)
         vm.stopScanRequests(preserveWorkflow = true)
+        firstRead.complete(Unit)
+        runCurrent()
         observe(SignInMode.END_ORDER)
         runCurrent()
         vm.retryLocation { LocationRequestResult.Coordinates(sample) }
         runCurrent()
         assertTrue(vm.uiState.value is NfcSignInUiState.Success)
         coVerify(exactly = 1) { orders.checkEndOrder(any(), any()) }
-        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `retry after resumed checkout times out requires a fresh scan`() = runTest {
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } returns
             ApiResult.Exception(SocketTimeoutException())
         observe(SignInMode.END_ORDER, request = { awaitCancellation() })
         scan()
@@ -228,7 +229,7 @@ class NfcWorkflowRecreationTest {
         vm.retryLocation { LocationRequestResult.Coordinates(sample) }
         runCurrent()
         coVerify(exactly = 1) { orders.checkEndOrder(any(), any()) }
-        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), any(), any()) }
         assertEquals(NfcSignInUiState.Initial, vm.uiState.value)
     }
 
@@ -261,7 +262,7 @@ class NfcWorkflowRecreationTest {
         scan()
         assertEquals(success, vm.uiState.value)
         coVerify(exactly = 1) { orders.checkEndOrder(any(), any()) }
-        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `permission result before new launch effect uses new callback exactly once`() = runTest {
@@ -343,15 +344,14 @@ class NfcWorkflowRecreationTest {
         runCurrent()
         assertTrue(vm.uiState.value is NfcSignInUiState.Success)
         coVerify(exactly = 1) {
-            orders.endOrder(1, "tag", listOf(7), listOf("before"), listOf("middle"), listOf("after"),
-                "121.0", "31.0", 1)
+            orders.endOrder(testCheckout(key), "tag", listOf(7), sample, 1)
         }
     }
 
-    @Test fun `unknown submitted end result is not replayed and late response cannot restore success`() = runTest {
+    @Test fun `configuration replacement waits for the original checkout receipt`() = runTest {
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
         val response = CompletableDeferred<ApiResult<EndOrderResultModel>>()
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } coAnswers {
             withContext(NonCancellable) { response.await() }
         }
         observe(SignInMode.END_ORDER)
@@ -359,14 +359,12 @@ class NfcWorkflowRecreationTest {
         vm.stopScanRequests(preserveWorkflow = true)
         observe(SignInMode.END_ORDER)
         runCurrent()
-        assertEquals("submission unknown", (vm.uiState.value as NfcSignInUiState.Error).message)
-        vm.retryLocation { error("unknown submission must not be replayed") }
-        runCurrent()
+        assertEquals(NfcSignInUiState.Loading(NfcLoadingReason.SUBMITTING), vm.uiState.value)
         response.complete(ApiResult.Success(EndOrderResultModel(60)))
         runCurrent()
-        assertEquals(NfcSignInUiState.Initial, vm.uiState.value)
-        verify(exactly = 0) { lifecycle.onOrderEnded(any()) }
-        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        assertEquals(NfcSignInUiState.Success(EndOrderSuccessData(60)), vm.uiState.value)
+        verify(exactly = 1) { lifecycle.onOrderEnded(key.orderId, checkoutActor.owner) }
+        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `real exit clears permission and pending binding rather than reviving them`() = runTest {
@@ -433,13 +431,13 @@ class NfcWorkflowRecreationTest {
             runCurrent()
             vm.stopScanRequests()
         }
-        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `non cancellable confirmed cleanup completes but cannot overwrite a new workflow`() = runTest {
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
         val cleanup = CompletableDeferred<Unit>()
-        coEvery { details.endLocalService(key) } coAnswers { cleanup.await() }
+        coEvery { details.finishCheckoutLocally(key, checkoutActor) } coAnswers { cleanup.await() }
         observe(SignInMode.END_ORDER)
         scan()
         vm.stopScanRequests()
@@ -448,7 +446,7 @@ class NfcWorkflowRecreationTest {
         cleanup.complete(Unit)
         runCurrent()
         assertEquals(NfcSignInUiState.Initial, vm.uiState.value)
-        verify(exactly = 1) { lifecycle.onOrderEnded(1) }
-        coVerify(exactly = 1) { details.endLocalService(key) }
+        verify(exactly = 1) { lifecycle.onOrderEnded(1, checkoutActor.owner) }
+        coVerify(exactly = 1) { details.finishCheckoutLocally(key, checkoutActor) }
     }
 }

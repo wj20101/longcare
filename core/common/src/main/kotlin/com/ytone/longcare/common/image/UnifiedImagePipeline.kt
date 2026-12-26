@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Environment
@@ -16,14 +17,22 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+
+fun orderCameraInputs(context: Context, output: File): File {
+    val previous = File(context.cacheDir, "order_camera/${output.nameWithoutExtension}")
+    return if (previous.isDirectory) previous else File(output.parentFile, ".${output.name}.inputs")
+}
 
 private const val LEGACY_FACE_CAPTURE_DIRECTORY = "face_capture"
 
@@ -32,7 +41,8 @@ data class WatermarkedCaptureRequest(
     val watermarkBitmap: Bitmap,
     val watermarkStartPx: Float,
     val watermarkBottomPx: Float,
-    val mirrorHorizontally: Boolean,
+    val reservedOutput: File? = null,
+    val recordEncoding: (suspend (Long, String) -> Unit)? = null,
 )
 
 /**
@@ -46,12 +56,30 @@ class UnifiedImagePipeline @Inject constructor(
     suspend fun processWatermarkedCapture(
         request: WatermarkedCaptureRequest,
         policy: ImageProcessingPolicy = ImageProcessingPolicies.WATERMARKED_PHOTO,
-    ): File =
-        withContext(ioDispatcher) {
-            withTimeout(processingTimeoutMillis()) {
-                processWatermarkedCaptureOnWorker(request, policy)
+    ): File {
+        // IO can finish writing before cancellation discards the result on the caller's dispatcher.
+        var destination: File? = null
+        try {
+            return withContext(ioDispatcher) {
+                withTimeout(processingTimeoutMillis()) {
+                    val target = request.reservedOutput ?: createOutputFile(ManagedImagePurpose.WATERMARKED_PHOTO, "captured_image")
+                    destination = target
+                    processWatermarkedCaptureOnWorker(request, policy, target)
+                }.also { request.releaseInputs() }
             }
+        } catch (failure: Throwable) {
+            withContext(NonCancellable + ioDispatcher) {
+                if (request.reservedOutput == null) destination?.delete()
+                request.releaseInputs()
+            }
+            throw failure
         }
+    }
+
+    private fun WatermarkedCaptureRequest.releaseInputs() {
+        watermarkBitmap.recycleSafely()
+        if (reservedOutput == null) temporaryCaptureFile.delete()
+    }
 
     suspend fun saveBitmap(
         bitmap: Bitmap,
@@ -71,6 +99,16 @@ class UnifiedImagePipeline @Inject constructor(
                 file.exists() && file.delete()
             }.getOrDefault(false)
         }
+
+    /** True when there is no managed file left to delete, including historical content URIs. */
+    suspend fun releaseManagedImage(uri: Uri): Boolean = withContext(ioDispatcher) {
+        try {
+            val file = uri.toManagedFileOrNull() ?: return@withContext true
+            !file.exists() || file.delete()
+        } catch (_: IOException) {
+            false
+        }
+    }
 
     suspend fun deleteManagedImages(uris: Iterable<Uri>) {
         withContext(ioDispatcher) {
@@ -95,10 +133,10 @@ class UnifiedImagePipeline @Inject constructor(
     private suspend fun processWatermarkedCaptureOnWorker(
         request: WatermarkedCaptureRequest,
         policy: ImageProcessingPolicy,
+        target: File,
     ): File {
         var decodedBitmap: Bitmap? = null
         var orientedBitmap: Bitmap? = null
-        var mirroredBitmap: Bitmap? = null
         var outputBitmap: Bitmap? = null
 
         try {
@@ -110,51 +148,29 @@ class UnifiedImagePipeline @Inject constructor(
                 decodedBitmap = null
             }
 
-            val source = requireNotNull(orientedBitmap)
-            mirroredBitmap =
-                if (request.mirrorHorizontally) {
-                    transformBitmap(source) { matrix -> matrix.postScale(-1f, 1f) }
-                } else {
-                    source
-                }
-            if (mirroredBitmap !== source) {
-                source.recycleSafely()
-                orientedBitmap = null
-            }
-
             currentCoroutineContext().ensureActive()
             outputBitmap =
                 addWatermark(
-                    source = requireNotNull(mirroredBitmap),
+                    // CameraController includes the front camera's mirroring in the saved EXIF.
+                    source = requireNotNull(orientedBitmap),
                     watermark = request.watermarkBitmap,
                     startPx = request.watermarkStartPx,
                     bottomPx = request.watermarkBottomPx,
                 )
-            if (outputBitmap !== mirroredBitmap) {
-                mirroredBitmap.recycleSafely()
-                mirroredBitmap = null
-            }
+            orientedBitmap.recycleSafely()
+            orientedBitmap = null
 
             currentCoroutineContext().ensureActive()
-            val target =
-                createOutputFile(
-                    purpose = ManagedImagePurpose.WATERMARKED_PHOTO,
-                    filePrefix = "captured_image",
-                )
             return writeJpegAtomically(
                 bitmap = requireNotNull(outputBitmap),
                 target = target,
                 policy = policy,
+                recordEncoding = request.recordEncoding,
             )
         } finally {
             decodedBitmap.recycleSafely()
             orientedBitmap.recycleSafely()
-            mirroredBitmap.recycleSafely()
             outputBitmap.recycleSafely()
-            request.watermarkBitmap.recycleSafely()
-            if (request.temporaryCaptureFile.exists()) {
-                request.temporaryCaptureFile.delete()
-            }
         }
     }
 
@@ -251,23 +267,28 @@ class UnifiedImagePipeline @Inject constructor(
         val baseline = source.height - bottom
         val bounds = RectF(left, baseline - watermark.height * scale, left + watermark.width * scale, baseline)
         Canvas(output).apply {
-            drawBitmap(source, 0f, 0f, null)
+            drawBitmap(source, null, Rect(0, 0, source.width, source.height), null)
             drawBitmap(watermark, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG))
         }
         return output
     }
 
-    private fun writeJpegAtomically(
+    private suspend fun writeJpegAtomically(
         bitmap: Bitmap,
         target: File,
         policy: ImageProcessingPolicy,
+        recordEncoding: (suspend (Long, String) -> Unit)? = null,
     ): File {
         val encoded = UnifiedJpegEncoder.encode(bitmap = bitmap, policy = policy)
         val parent = target.parentFile ?: throw IOException("Image output directory is unavailable.")
         if (!parent.exists() && !parent.mkdirs()) {
             throw IOException("Image output directory could not be created.")
         }
-        val temporary = File.createTempFile(".${target.nameWithoutExtension}_", ".tmp", parent)
+        val temporary = if (recordEncoding == null) stagingFile(target) else {
+            val hash = MessageDigest.getInstance("SHA-256").digest(encoded.bytes).toHex()
+            recordEncoding(encoded.bytes.size.toLong(), hash)
+            stagingFile(target, hash)
+        }
         try {
             FileOutputStream(temporary).use { output ->
                 output.write(encoded.bytes)
@@ -276,25 +297,75 @@ class UnifiedImagePipeline @Inject constructor(
             if (temporary.length() <= 0L) {
                 throw IOException("Image output file is empty.")
             }
-            if (target.exists() && !target.delete()) {
-                throw IOException("Existing image output could not be replaced.")
-            }
-            if (!temporary.renameTo(target)) {
-                temporary.copyTo(target = target, overwrite = true)
-                if (!temporary.delete()) {
-                    temporary.deleteOnExit()
-                }
-            }
-            if (target.length() <= 0L || target.length() > policy.maxOutputBytes) {
-                target.delete()
-                throw IOException("Image output failed size validation.")
+            check(temporary.length() <= policy.maxOutputBytes) { "Encoded image exceeds size limit" }
+            if ((recordEncoding == null && target.exists()) || !temporary.renameTo(target)) {
+                throw IOException("Could not publish a new complete image.")
             }
             return target
         } catch (error: Throwable) {
-            temporary.delete()
-            target.delete()
+            if (recordEncoding == null) temporary.delete()
             throw error
         }
+    }
+
+    internal fun stagingFile(target: File) = File(target.parentFile, ".${target.name}.tmp")
+
+    private fun stagingFile(target: File, hash: String) = File(target.parentFile, ".${target.name}.$hash.tmp")
+
+    /** A pre-v7 final name was published by rename. An unverified staging file remains available for retake. */
+    fun recoverWatermarkedFile(target: File, size: Long?, hash: String?): Boolean {
+        if (hash == null || size == null) {
+            if (!target.isFile || target.length() < 4) return false
+            val complete = RandomAccessFile(target, "r").use {
+                if (it.readUnsignedShort() != 0xffd8) return@use false
+                it.seek(it.length() - 2)
+                it.readUnsignedShort() == 0xffd9
+            }
+            if (!complete) return false
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(target.path, bounds)
+            return bounds.outWidth > 0 && bounds.outHeight > 0
+        }
+        fun matches(file: File): Boolean {
+            if (!file.isFile || file.length() != size) return false
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().toHex() == hash
+        }
+        if (matches(target)) return true
+        val staged = stagingFile(target, hash)
+        if (!matches(staged)) return false
+        if (!staged.renameTo(target)) throw IOException("Could not publish verified JPEG")
+        return true
+    }
+
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+    fun hasCaptureEvidence(target: File): Boolean = target.exists() || stagingFile(target).exists() ||
+        orderCameraInputs(context, target).listFiles()?.isNotEmpty() == true
+
+    fun reservedWatermarkFile(captureId: String): File {
+        val id = UUID.fromString(captureId)
+        require(id.toString() == captureId)
+        return File(orderPhotoDirectory(), "captured_${id}.jpg")
+    }
+
+    private fun orderPhotoDirectory() = File(context.filesDir, "order_watermarks")
+
+    fun discardStagingFile(target: File) {
+        stagingFile(target).delete()
+        target.parentFile?.listFiles { _, name -> name.startsWith(".${target.name}.") && name.endsWith(".tmp") }
+            ?.forEach { it.delete() }
+        val inputs = orderCameraInputs(context, target)
+        inputs.listFiles()?.forEach { it.delete() }
+        inputs.delete()
     }
 
     private fun createOutputFile(
@@ -326,7 +397,7 @@ class UnifiedImagePipeline @Inject constructor(
         val candidatePath = path ?: return null
         val candidate = File(candidatePath).canonicalFile
         val managedRoots =
-            ManagedImagePurpose.entries.map { purposeDirectory(it).canonicalFile } +
+            ManagedImagePurpose.entries.map { purposeDirectory(it).canonicalFile } + orderPhotoDirectory().canonicalFile +
                 File(context.filesDir, LEGACY_FACE_CAPTURE_DIRECTORY).canonicalFile
         if (managedRoots.any { root -> candidate.isInside(root) }) {
             return candidate

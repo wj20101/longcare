@@ -56,22 +56,18 @@ internal fun AppEntryProviderBuilder.registerIdentificationRoute(navController: 
         IdentificationScreen(
             actions = IdentificationActions(
                 onNavigateBack = { navController.popBackStack() },
-                onNavigateToCamera = { watermarkData ->
-                    navController.navigateToCamera(watermarkData)
+                onNavigateToCamera = { watermarkData, target ->
+                    navController.navigateToCamera(watermarkData, target)
                 },
                 onNavigateToManualFaceCapture = { navController.navigateToManualFaceCapture() },
                 onNavigateToDefaultFaceVerification = { orderKey ->
                     navController.navigateToDefaultFaceVerification(orderKey)
                 },
                 onNavigateToSelectService = { orderKey ->
-                    navController.navigateToSelectService(orderKey)
-                },
-                capturedImageUriFlow = backStackEntry.results.getStateFlow(
-                    NavigationConstants.CAPTURED_IMAGE_URI_KEY,
-                    null
-                ),
-                clearCapturedImageUri = {
-                    backStackEntry.results.remove<String>(NavigationConstants.CAPTURED_IMAGE_URI_KEY)
+                    if (navController.canHandleCallback()) {
+                        navController.navigateToSelectService(orderKey)
+                        true
+                    } else false
                 },
                 faceImagePathFlow = backStackEntry.results.getStateFlow(
                     NavigationConstants.FACE_IMAGE_PATH_KEY,
@@ -119,8 +115,10 @@ internal fun AppEntryProviderBuilder.registerCameraRoute(navController: AppNavig
             actions = CameraActions(
                 onImageCaptured = { capturedImageUri ->
                     navController.returnResult(NavigationConstants.CAPTURED_IMAGE_URI_KEY, capturedImageUri)
-                }
+                },
+                onOrderPhotoSaved = { navController.popBackStack() },
             ),
+            target = route.target,
             watermarkData = route.watermarkData
         )
     }

@@ -1,109 +1,119 @@
 package com.ytone.longcare.features.identification.vm
 
-import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
 import com.ytone.longcare.common.diagnostics.DiagnosticCategory
 import com.ytone.longcare.common.diagnostics.DiagnosticEventTracker
 import com.ytone.longcare.common.text.ResourceTextResolver
+import com.ytone.longcare.domain.repository.UserSessionRepository
 import com.ytone.longcare.feature.identification.R
-import com.ytone.longcare.features.identification.domain.UploadElderPhotoResult
-import com.ytone.longcare.features.identification.domain.UploadElderPhotoFailure
 import com.ytone.longcare.features.identification.domain.UploadElderPhotoUseCase
-import kotlinx.coroutines.CancellationException
+import com.ytone.longcare.features.identification.domain.UploadElderPhotoResult
+import com.ytone.longcare.model.OrderKey
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-internal fun launchElderPhotoUpload(
-    scope: CoroutineScope,
-    uploadElderPhotoUseCase: UploadElderPhotoUseCase,
-    photoUri: Uri,
-    orderId: Long,
-    onProcessing: () -> Unit,
-    onUploading: () -> Unit,
-    onUploadSuccess: () -> Unit,
-    onUploadError: (UploadElderPhotoFailure) -> Unit,
-    onUnexpectedError: () -> Unit,
+internal class IdentificationElderPhotoFlow(
+    private val scope: CoroutineScope,
+    private val uploadElderPhotoUseCase: UploadElderPhotoUseCase,
+    private val userSessionRepository: UserSessionRepository,
+    private val savedState: SavedStateHandle,
+    private val textResolver: ResourceTextResolver,
+    private val onVerified: () -> Unit,
+    private val showMessage: (String) -> Unit,
 ) {
-    scope.launch {
+    private val _photoUploadState = MutableStateFlow<PhotoUploadState>(PhotoUploadState.Initial)
+    val state = _photoUploadState.asStateFlow()
+    private val elderUpload = Mutex()
+
+    private var bindingGeneration = userSessionRepository.sessionSnapshot.value.takeIf { it.user != null }?.generation
+    private var bindingRequest: Deferred<Boolean>? = null
+    private var bindingOrder: OrderKey? = null
+
+    // UI callers await the same ViewModel child. Leaving RESUMED cancels only their await.
+    suspend fun resume(order: OrderKey, retryRejected: Boolean = false): Boolean {
+        val session = userSessionRepository.sessionSnapshot.value
+        val task = synchronized(this) {
+            if (session.user == null || (bindingGeneration != null && bindingGeneration != session.generation)) {
+                throw CancellationException("Identification session changed")
+            }
+            bindingGeneration = session.generation
+            val pending = state.value as? PhotoUploadState.Success
+            if (pending?.order == order && canNavigate(pending)) return true
+            bindingRequest?.takeIf { bindingOrder == order && !it.isCompleted } ?: run {
+                bindingRequest?.cancel()
+                bindingOrder = order
+                scope.async(start = CoroutineStart.LAZY) {
+                    performBinding(order, retryRejected, session.generation)
+                }.also { bindingRequest = it }
+            }
+        }
+        return task.await()
+    }
+
+    /** On re-entry the same Room record drives progress. A deliberate retry reuses the original JPEG. */
+    private suspend fun performBinding(order: OrderKey, retryRejected: Boolean, generation: Long): Boolean = elderUpload.withLock {
+        if (userSessionRepository.sessionSnapshot.value.generation != generation) throw CancellationException("Account changed")
         try {
-            onProcessing()
-            onUploading()
-            when (val result = uploadElderPhotoUseCase.execute(photoUri, orderId)) {
-                UploadElderPhotoResult.Success -> onUploadSuccess()
+            _photoUploadState.value = PhotoUploadState.Uploading
+            val result = uploadElderPhotoUseCase.execute(order, retryRejected, generation)
+            if (generation != userSessionRepository.sessionSnapshot.value.generation) throw CancellationException("Account changed")
+            when (result) {
+                UploadElderPhotoResult.NoPhoto -> {
+                    _photoUploadState.value = PhotoUploadState.Initial
+                    false
+                }
+                UploadElderPhotoResult.NeedsReview -> {
+                    DiagnosticEventTracker.trackError(
+                        category = DiagnosticCategory.IDENTIFICATION_PHOTO, event = "elder_photo_binding_unconfirmed",
+                        description = "老人照片绑定结果待核对", extras = mapOf("orderId" to order.orderId, "planId" to order.planId),
+                    )
+                    _photoUploadState.value = PhotoUploadState.NeedsReview
+                    true
+                }
+                is UploadElderPhotoResult.Success -> {
+                    onVerified()
+                    val consumed = savedState.get<Long>("elderPhotoNavigated") == result.photoId
+                    _photoUploadState.value = if (consumed) PhotoUploadState.Initial else PhotoUploadState.Success(order, result.photoId, generation)
+                    true
+                }
                 is UploadElderPhotoResult.Error -> {
                     DiagnosticEventTracker.trackError(
-                        category = IDENTIFICATION_PHOTO_DIAGNOSTIC_CATEGORY,
-                        event = "elder_photo_upload_failure",
+                        category = DiagnosticCategory.IDENTIFICATION_PHOTO, event = "elder_photo_upload_failure",
                         description = "身份认证老人照片上传失败",
-                        extras = photoUri.diagnosticExtras(orderId) + mapOf(
-                            "failureType" to result.failure::class.simpleName,
-                        ),
+                        extras = mapOf("orderId" to order.orderId, "planId" to order.planId,
+                            "failureType" to result.failure::class.simpleName),
                     )
-                    onUploadError(result.failure)
+                    val message = textResolver.resolve(result.failure)
+                    _photoUploadState.value = PhotoUploadState.Error(message)
+                    showMessage(message)
+                    true
                 }
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            DiagnosticEventTracker.trackError(
-                category = IDENTIFICATION_PHOTO_DIAGNOSTIC_CATEGORY,
-                event = "elder_photo_upload_exception",
-                description = "身份认证老人照片上传异常",
-                throwable = e,
-                extras = photoUri.diagnosticExtras(orderId),
-            )
-            onUnexpectedError()
+        } catch (_: Exception) {
+            val message = textResolver.text(R.string.identification_retry_later)
+            _photoUploadState.value = PhotoUploadState.Error(message)
+            showMessage(message)
+            true
         }
     }
+
+    fun canNavigate(result: PhotoUploadState.Success) =
+        state.value == result && userSessionRepository.sessionSnapshot.value.generation == result.generation
+
+    fun acknowledgeNavigation(result: PhotoUploadState.Success) {
+        if (!canNavigate(result)) return
+        savedState["elderPhotoNavigated"] = result.photoId
+        reset()
+    }
+
+    fun reset() { _photoUploadState.value = PhotoUploadState.Initial }
 }
-
-internal fun launchElderPhotoUploadWithBindings(
-    scope: CoroutineScope,
-    uploadElderPhotoUseCase: UploadElderPhotoUseCase,
-    photoUri: Uri,
-    orderId: Long,
-    photoUploadState: MutableStateFlow<PhotoUploadState>,
-    showToast: (String) -> Unit,
-    onElderVerified: () -> Unit,
-    onSuccess: () -> Unit,
-    textResolver: ResourceTextResolver,
-) {
-    launchElderPhotoUpload(
-        scope = scope,
-        uploadElderPhotoUseCase = uploadElderPhotoUseCase,
-        photoUri = photoUri,
-        orderId = orderId,
-        onProcessing = { photoUploadState.value = PhotoUploadState.Processing },
-        onUploading = { photoUploadState.value = PhotoUploadState.Uploading },
-        onUploadSuccess = {
-            photoUploadState.value = PhotoUploadState.Success
-            showToast(textResolver.text(R.string.identification_elder_photo_upload_succeeded))
-            onElderVerified()
-            onSuccess()
-        },
-        onUploadError = { failure ->
-            val message = textResolver.resolve(failure)
-            photoUploadState.value = PhotoUploadState.Error(message)
-            showToast(message)
-        },
-        onUnexpectedError = {
-            val displayMessage = textResolver.text(R.string.identification_retry_later)
-            photoUploadState.value = PhotoUploadState.Error(displayMessage)
-            showToast(
-                textResolver.text(
-                    R.string.identification_elder_photo_processing_failed,
-                    displayMessage,
-                ),
-            )
-        }
-    )
-}
-
-private fun Uri.diagnosticExtras(orderId: Long): Map<String, Any?> =
-    mapOf(
-        "orderId" to orderId,
-        "uriScheme" to scheme,
-        "uriPathLength" to (path?.length ?: 0),
-    )
-
-private val IDENTIFICATION_PHOTO_DIAGNOSTIC_CATEGORY = DiagnosticCategory.IDENTIFICATION_PHOTO

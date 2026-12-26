@@ -29,8 +29,8 @@ class NfcBindingCacheTest {
         val config = mockk<RuntimeConfigProvider> { every { isDebug } returns false }
         session.observe(User(userId = 1, token = "test"))
         details = UnifiedOrderRepository(api, config, orderDao, mockk(relaxed = true),
-            mockk(relaxed = true), mockk(relaxed = true), session)
-        orders = OrderRepositoryImpl(api, details, session)
+            mockk(relaxed = true), mockk(relaxed = true), session, mockk(relaxed = true))
+        orders = OrderRepositoryImpl(api, details, mockk(), mockk(), mockk(), session)
         coEvery { api.getOrderInfo(any()) } coAnswers { ApiResult.Success(server) }
         coEvery { api.bindLocation(any()) } coAnswers { server = bound; ApiResult.Success(Unit) }
     }

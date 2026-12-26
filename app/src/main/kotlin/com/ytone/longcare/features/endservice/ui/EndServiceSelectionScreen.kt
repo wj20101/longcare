@@ -34,6 +34,7 @@ fun EndServiceSelectionScreen(
     actions: EndServiceSelectionActions,
     orderKey: OrderKey,
     initialProjectIdList: List<Int>,
+    photoOwner: String?,
     endType: Int,
     viewModel: EndServiceSelectionViewModel = hiltViewModel(),
 ) {
@@ -46,8 +47,8 @@ fun EndServiceSelectionScreen(
 
 
 
-    LaunchedEffect(orderKey, initialProjectIdList) {
-        viewModel.initData(orderKey, initialProjectIdList)
+    LaunchedEffect(orderKey, photoOwner, initialProjectIdList) {
+        viewModel.initData(orderKey, initialProjectIdList, photoOwner)
     }
 
     Scaffold(
@@ -101,6 +102,7 @@ fun EndServiceSelectionScreen(
                         actions = actions,
                         viewModel = viewModel,
                         orderKey = orderKey,
+                        photoOwner = photoOwner,
                         endType = endType,
                         projectList = projectList,
                         selectedProjectIds = selectedProjectIds,

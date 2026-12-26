@@ -130,7 +130,7 @@
     <string name="photo_upload_add_photo">添加照片</string>
     <string name="photo_upload_add_photo_description">添加照片</string>
     <string name="photo_upload_config_loading">正在加载照片配置，请稍候</string>
-    <string name="photo_upload_limit_reached">每类服务照片最多上传 %1$d 张</string>
+    <item name="photo_upload_limit_reached" type="string">@string/photo_category_limit</item>
     <string name="photo_upload_limit_reached_short">已达上限</string>
     <string name="photo_upload_before_care">护理前照片</string>
     <string name="photo_upload_during_care">护理中照片</string>

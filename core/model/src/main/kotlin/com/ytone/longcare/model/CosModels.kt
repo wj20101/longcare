@@ -60,7 +60,8 @@ data class UploadParams(
     val key: String,
     val folderType: Int,
     val contentType: String? = null,
-    val metadata: Map<String, String>? = null
+    val metadata: Map<String, String>? = null,
+    val photoSessionGeneration: Long? = null,
 )
 
 /**

@@ -16,6 +16,7 @@ import com.ytone.longcare.model.CosUploadResult
 import com.ytone.longcare.model.SaveFileParamModel
 import com.ytone.longcare.model.UploadParams
 import com.ytone.longcare.model.UploadProgress
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -26,7 +27,8 @@ internal class CosObjectOperationDelegate(
     private val tag: String,
     private val getCosService: suspend (Int) -> CosXmlService,
     private val getValidCosConfig: suspend (Int) -> CosConfig,
-    private val clearCache: suspend () -> Unit
+    private val clearCache: suspend () -> Unit,
+    private val checkPhotoSession: (Long) -> Unit = {},
 ) {
 
     suspend fun uploadFile(params: UploadParams): CosUploadResult =
@@ -104,15 +106,18 @@ internal class CosObjectOperationDelegate(
         }
     }
 
-    suspend fun getFileSize(key: String): Long? = withContext(ioDispatcher) {
+    suspend fun getFileSize(key: String, generation: Long): Long? = withContext(ioDispatcher) {
         try {
             val result =
                 executeCosOperationWithRetry(clearCache) {
                     val service = getCosService(CosConstants.DEFAULT_FOLDER_TYPE)
                     val config = getValidCosConfig(CosConstants.DEFAULT_FOLDER_TYPE)
+                    checkPhotoSession(generation)
                     service.headObject(HeadObjectRequest(config.bucket, key))
                 }
-            result.headers?.get("Content-Length")?.firstOrNull()?.toLongOrNull()
+            val size = result.headers?.entries?.firstOrNull { it.key.equals("Content-Length", ignoreCase = true) }
+                ?.value?.firstOrNull()?.toLongOrNull()
+            size?.takeIf { it >= 0 } ?: throw IOException("COS HEAD returned no usable object size")
         } catch (e: CancellationException) {
             throw e
         } catch (throwable: Throwable) {
@@ -138,7 +143,12 @@ internal class CosObjectOperationDelegate(
                     executeCosOperationWithRetry(clearCache) {
                         val service = getCosService(params.folderType)
                         val currentConfig = getValidCosConfig(params.folderType)
-                        if (resolvedKey.isBlank()) {
+                        val generation = params.photoSessionGeneration
+                        if (generation != null) {
+                            checkPhotoSession(generation)
+                            // Room owns the original key, even when the current credentials have a new prefix.
+                            require(resolvedKey.isNotBlank())
+                        } else if (resolvedKey.isBlank()) {
                             resolvedKey =
                                 CosUtils.generateFileKey(
                                     currentConfig.fileKeyPre,

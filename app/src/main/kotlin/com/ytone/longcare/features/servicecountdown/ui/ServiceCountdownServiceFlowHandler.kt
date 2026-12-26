@@ -26,9 +26,10 @@ internal fun handleEndService(
     orderKey: OrderKey,
     projectIdList: List<Int>,
     actions: ServiceCountdownActions,
+    photoOwner: String,
     endType: Int
 ) {
-    actions.onNavigateToEndServiceSelection(orderKey, endType, projectIdList)
+    actions.onNavigateToEndServiceSelection(orderKey, endType, projectIdList, photoOwner)
 }
 
 internal fun handleOrderStateErrorAndExit(

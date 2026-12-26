@@ -1,5 +1,9 @@
 package com.ytone.longcare.data.repository
 
+import androidx.room.withTransaction
+import com.ytone.longcare.data.database.LongCareDatabase
+import com.ytone.longcare.model.PhotoAccount
+import com.ytone.longcare.model.photoAccount
 import com.ytone.longcare.api.LongCareApiService
 import com.ytone.longcare.common.config.RuntimeConfigProvider
 import com.ytone.longcare.model.result.ApiResult
@@ -31,6 +35,7 @@ class UnifiedOrderRepository @Inject constructor(
     private val orderLocalStateDao: OrderLocalStateDao,
     private val orderProjectDao: OrderProjectDao,
     private val session: UserSessionTracker,
+    private val database: LongCareDatabase,
 ) : OrderDetailRepository {
     private val memoryCache get() = session.orderInfo
     private val roomSyncDelegate = OrderRoomSyncDelegate(
@@ -74,6 +79,18 @@ class UnifiedOrderRepository @Inject constructor(
 
     override fun getCachedOrderInfo(orderKey: OrderKey): ServiceOrderInfoModel? =
         if (session.sessionGeneration.value != null) memoryCache.get(orderKey) else null
+
+    override suspend fun finishCheckoutLocally(orderKey: OrderKey, account: PhotoAccount) {
+        fun requireAccount() {
+            if (session.sessionSnapshot.value.photoAccount() != account) throw CancellationException("Checkout account changed")
+        }
+        database.withTransaction {
+            requireAccount()
+            endLocalService(orderKey)
+            updateSelectedProjects(orderKey, emptyList())
+            requireAccount()
+        }
+    }
 
     override suspend fun updateSelectedProjects(orderKey: OrderKey, selectedProjectIds: List<Int>) {
         val orderId = orderKey.orderId

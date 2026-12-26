@@ -7,8 +7,6 @@ import com.ytone.longcare.features.servicecountdown.model.ServiceCountdownState
 import com.ytone.longcare.features.servicecountdown.domain.ServiceCountdownSystemGateway
 import com.ytone.longcare.domain.repository.OrderDetailRepository
 import com.ytone.longcare.domain.order.ServiceOrderLifecycle
-import com.ytone.longcare.model.ImageTask
-import com.ytone.longcare.model.ImageTaskType
 import com.ytone.longcare.model.ServiceTimeSnapshot
 import com.ytone.longcare.model.OrderKey
 import com.ytone.longcare.model.OrderLocalStateEntity
@@ -59,19 +57,18 @@ class ServiceEndLocationRegressionTest {
         var navigatedToConfirmation = false
         val actions = ServiceCountdownActions(
             onNavigateHomeAndClearStack = {},
-            onNavigateToEndServiceSelection = { actualOrder, _, _ ->
+            onNavigateToEndServiceSelection = { actualOrder, _, _, owner ->
+                assertEquals("2:3:7", owner)
                 navigatedToConfirmation = actualOrder == orderKey
             },
             onNavigateToPhotoUpload = {},
-            photoUploadResultFlow =
-                MutableStateFlow<Map<ImageTaskType, List<ImageTask>>?>(null),
-            clearPhotoUploadResult = {},
         )
 
         handleEndService(
             orderKey = orderKey,
             projectIdList = listOf(1, 2),
             actions = actions,
+            photoOwner = "2:3:7",
             endType = 2,
         )
 

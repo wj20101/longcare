@@ -59,7 +59,11 @@ class DatabaseRetentionTest {
         seedPendingPhoto()
         val database = DatabaseModule.buildDatabase(context, name)
         try {
-            assertEquals("file:///pending.jpg", database.orderImageDao().getImagesByOrderId(42).single().localUri)
+            database.openHelper.readableDatabase.query("SELECT local_uri FROM order_images WHERE order_id=42").use {
+                assertEquals(1, it.count)
+                assertTrue(it.moveToFirst())
+                assertEquals("file:///pending.jpg", it.getString(0))
+            }
             val saved = requireNotNull(database.orderLocalStateDao().getByOrderId(42))
             assertTrue(saved.faceVerificationCompleted)
             assertEquals(1_000L, saved.localStartTimestamp)
@@ -192,7 +196,9 @@ class DatabaseRetentionTest {
             setVersion(version)
             val database = DatabaseModule.buildDatabase(context, name)
             try {
-                assertTrue(database.orderImageDao().getImagesByOrderId(42).isEmpty())
+                database.openHelper.readableDatabase.query("SELECT id FROM order_images WHERE order_id=42").use {
+                    assertEquals(0, it.count)
+                }
                 assertFalse(database.orderDao().exists(42))
             } finally {
                 database.close()
@@ -204,7 +210,7 @@ class DatabaseRetentionTest {
     @Test
     fun `unexpected version fails without destroying pending photos`() = runTest {
         seedPendingPhoto()
-        setVersion(5)
+        setVersion(com.ytone.longcare.data.database.LongCareDatabase.DATABASE_VERSION + 1)
         val database = DatabaseModule.buildDatabase(context, name)
         try {
             assertThrows(IllegalStateException::class.java) { database.openHelper.writableDatabase }
@@ -223,7 +229,7 @@ class DatabaseRetentionTest {
         val database = DatabaseModule.buildDatabase(context, name)
         try {
             database.orderDao().insertOrUpdate(OrderEntityDb(orderId = 42))
-            database.orderImageDao().insert(OrderImageEntityDb(orderId = 42, imageType = 0, localUri = "file:///pending.jpg"))
+            database.orderImageDao().insertCapture(OrderImageEntityDb(orderId = 42, imageType = 0, localUri = "file:///pending.jpg"))
             database.orderLocalStateDao().insertIfAbsent(OrderLocalStateEntityDb(orderId = 42, faceVerificationCompleted = true))
             database.orderLocalStateDao().startService(42, 1_000L, 500L, 7)
         } finally {

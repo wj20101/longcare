@@ -15,7 +15,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.repeatOnLifecycle
 import com.ytone.longcare.features.location.viewmodel.LocationTrackingViewModel
-import com.ytone.longcare.features.servicecountdown.api.ServiceCountdownActions
 import com.ytone.longcare.features.servicecountdown.model.ServiceCountdownState
 import com.ytone.longcare.features.servicecountdown.vm.ServiceCountdownViewModel
 import com.ytone.longcare.model.OrderKey
@@ -36,7 +35,6 @@ internal fun ServiceCountdownInitialPermissionCheck(orderKey: OrderKey, checkPer
 
 @Composable
 internal fun ServiceCountdownLifecycleEffects(
-    actions: ServiceCountdownActions,
     orderKey: OrderKey,
     projectIdList: List<Int>,
     sharedViewModel: SharedOrderDetailViewModel,
@@ -58,15 +56,8 @@ internal fun ServiceCountdownLifecycleEffects(
     LaunchedEffect(orderKey) {
         sharedViewModel.getOrderInfo(orderKey)
 
-        countdownViewModel.loadUploadedImagesFromRepository(orderKey)
         countdownViewModel.startOrderStatePolling(orderKey)
 
-        actions.photoUploadResultFlow.collect { result ->
-            result?.let {
-                countdownViewModel.loadUploadedImagesFromRepository(orderKey)
-                actions.clearPhotoUploadResult()
-            }
-        }
     }
 
     LaunchedEffect(lifecycleOwner, orderKey, projectIdList) {

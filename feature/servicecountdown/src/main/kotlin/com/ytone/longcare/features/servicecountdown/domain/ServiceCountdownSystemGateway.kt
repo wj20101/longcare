@@ -18,5 +18,5 @@ interface ServiceCountdownSystemGateway {
         deadline: ServiceCountdownDeadline,
     )
 
-    fun cancelCountdownAlarmForOrder(orderKey: OrderKey)
+    fun cancelCountdownAlarmForOrder(orderKey: OrderKey, expectedOwner: String? = null)
 }

@@ -26,6 +26,7 @@ import com.ytone.longcare.model.ServiceOrderModel
 import com.ytone.longcare.model.TodayServiceOrderModel
 import com.ytone.longcare.model.handleOrderNavigation
 import com.ytone.longcare.model.isPendingExecutionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -73,15 +74,15 @@ fun OrderTabLayout(
                 if (pendingOrders.isNotEmpty()) {
                     pendingOrders.forEach { order ->
                         ServiceOrderItem(order = order) {
-                            handleOrderNavigation(
-                                state = order.state,
-                                orderId = order.orderId,
-                                planId = 0,
-                                onNavigateToNursingExecution = actions.onNavigateToNursingExecution,
-                                onNavigateToService = actions.onNavigateToService,
-                                onNotStartedState = {
-                                }
-                            )
+                            coroutineScope.launch {
+                                val key = mainDashboardViewModel.resolveOrder(order.orderId, order.planId) ?: return@launch
+                                handleOrderNavigation(
+                                    state = order.state, orderId = key.orderId, planId = key.planId,
+                                    onNavigateToNursingExecution = actions.onNavigateToNursingExecution,
+                                    onNavigateToService = actions.onNavigateToService,
+                                    onNotStartedState = {},
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                     }
@@ -102,7 +103,7 @@ fun OrderTabLayout(
                                     val navigationData =
                                         mainDashboardViewModel.buildServiceCountdownNavigationData(
                                             orderId = order.orderId,
-                                            planId = 0
+                                            planId = order.planId
                                         )
                                     if (navigationData == null) {
                                         logE("跳转到服务倒计时页面失败: orderId=${order.orderId}, navigationData=null")
@@ -113,6 +114,8 @@ fun OrderTabLayout(
                                         navigationData.orderKey,
                                         navigationData.projectIdList
                                     )
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
                                 } catch (e: Exception) {
                                     logE("跳转到服务倒计时页面失败: orderId=${order.orderId}", throwable = e)
                                 }

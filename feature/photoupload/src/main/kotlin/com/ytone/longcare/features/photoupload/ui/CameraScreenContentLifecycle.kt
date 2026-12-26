@@ -10,17 +10,13 @@ import androidx.compose.runtime.remember
 
 @Composable
 internal fun rememberCameraLifecycleController(context: Context): LifecycleCameraController {
-    return remember {
+    return remember(context) {
         LifecycleCameraController(context).apply {
-            val resolutionSelector = ResolutionSelector.Builder()
+            imageCaptureResolutionSelector = ResolutionSelector.Builder()
                 .setResolutionStrategy(
-                    ResolutionStrategy(
-                        Size(1920, 1080),
-                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                    )
+                    ResolutionStrategy(Size(1920, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
                 )
                 .build()
-            imageCaptureResolutionSelector = resolutionSelector
         }
     }
 }

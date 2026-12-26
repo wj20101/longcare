@@ -7,6 +7,9 @@ import com.ytone.longcare.common.utils.SystemConfigManager
 import com.ytone.longcare.common.utils.logE
 import com.ytone.longcare.core.ui.message.UiMessageQueue
 import com.ytone.longcare.core.ui.R as CoreUiR
+import com.ytone.longcare.R
+import kotlinx.coroutines.CancellationException
+import com.ytone.longcare.domain.repository.OrderImageRepository
 import com.ytone.longcare.domain.repository.OrderDetailRepository
 import com.ytone.longcare.model.OrderKey
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -26,6 +29,7 @@ data class ServiceCountdownNavigationData(
 class MainDashboardViewModel @Inject constructor(
     private val systemConfigManager: SystemConfigManager,
     private val unifiedOrderRepository: OrderDetailRepository,
+    private val images: OrderImageRepository,
 ) : ViewModel() {
     private val _companyName = MutableStateFlow("")
     val companyName: StateFlow<String> = _companyName.asStateFlow()
@@ -50,11 +54,25 @@ class MainDashboardViewModel @Inject constructor(
         }
     }
 
+    suspend fun resolveOrder(orderId: Long, planId: Int): OrderKey? {
+        if (planId > 0) return OrderKey(orderId, planId)
+        val existing = try {
+            images.recordedPhotoOrder(orderId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            logE("Could not resolve the order photo plan", throwable = error)
+            null
+        }
+        if (existing == null) messageQueue.enqueue(R.string.nfc_order_detail_load_failed)
+        return existing
+    }
+
     suspend fun buildServiceCountdownNavigationData(
         orderId: Long,
-        planId: Int = 0
+        planId: Int
     ): ServiceCountdownNavigationData? {
-        val orderKey = OrderKey(orderId = orderId, planId = planId)
+        val orderKey = resolveOrder(orderId, planId) ?: return null
 
         val orderInfo = unifiedOrderRepository.getCachedOrderInfo(orderKey) ?: when (
             val result = unifiedOrderRepository.getOrderInfo(orderKey)

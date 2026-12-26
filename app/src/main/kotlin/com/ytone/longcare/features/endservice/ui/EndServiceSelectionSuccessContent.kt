@@ -42,6 +42,7 @@ internal fun BoxScope.EndServiceSelectionSuccessContent(
     actions: EndServiceSelectionActions,
     viewModel: EndServiceSelectionViewModel,
     orderKey: OrderKey,
+    photoOwner: String?,
     endType: Int,
     projectList: List<ServiceProjectM>,
     selectedProjectIds: Set<Int>,
@@ -133,9 +134,12 @@ internal fun BoxScope.EndServiceSelectionSuccessContent(
                     }
 
                     scope.launch {
-                        when (val result = viewModel.prepareCheckout(orderKey, endType)) {
+                        when (val result = viewModel.prepareCheckout(orderKey, endType, photoOwner)) {
                             is CheckoutPreparation.Ready -> actions.onNavigateToNfcSignInForEndOrder(orderKey, result.info)
-                            is CheckoutPreparation.Rejected -> Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                            is CheckoutPreparation.Rejected -> {
+                                Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                                if (result.needsPhotos) actions.onNavigateToPhotoUpload(orderKey)
+                            }
                             null -> Unit
                         }
                     }

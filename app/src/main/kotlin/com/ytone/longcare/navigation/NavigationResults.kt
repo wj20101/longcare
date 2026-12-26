@@ -2,12 +2,8 @@ package com.ytone.longcare.navigation
 
 import androidx.compose.runtime.saveable.Saver
 import com.ytone.longcare.core.navigation.NavigationConstants
-import com.ytone.longcare.model.ImageTask
-import com.ytone.longcare.model.ImageTaskStatus
-import com.ytone.longcare.model.ImageTaskType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /** Only known, bounded metadata contracts are persisted. Never SDK objects or image bytes. */
@@ -35,18 +31,19 @@ internal class NavigationResults(
     }
 
     companion object {
-        fun restore(value: String) = NavigationResults(Json.decodeFromString(value))
+        fun restore(value: String): NavigationResults {
+            val restored = Json.decodeFromString<MutableMap<String, MutableMap<String, String>>>(value)
+            val supported = setOf(NavigationConstants.CAPTURED_IMAGE_URI_KEY, NavigationConstants.FACE_IMAGE_PATH_KEY,
+                NavigationConstants.DEFAULT_FACE_VERIFICATION_RESULT_KEY)
+            restored.values.forEach { it.keys.retainAll(supported) }
+            return NavigationResults(restored)
+        }
         val Saver = Saver<NavigationResults, String>(save = { it.snapshot() }, restore = ::restore)
 
         private fun encode(key: String, value: Any): String = when (key) {
             NavigationConstants.CAPTURED_IMAGE_URI_KEY, NavigationConstants.FACE_IMAGE_PATH_KEY ->
                 Json.encodeToString(value as String)
             NavigationConstants.DEFAULT_FACE_VERIFICATION_RESULT_KEY -> Json.encodeToString(value as Boolean)
-            NavigationConstants.PHOTO_UPLOAD_RESULT_KEY -> {
-                @Suppress("UNCHECKED_CAST")
-                val images = value as Map<ImageTaskType, List<ImageTask>>
-                Json.encodeToString(images.mapKeys { it.key.name }.mapValues { (_, list) -> list.map(ImageResult::from) })
-            }
             else -> error("Unsupported navigation result key: $key")
         }
 
@@ -54,9 +51,6 @@ internal class NavigationResults(
             NavigationConstants.CAPTURED_IMAGE_URI_KEY, NavigationConstants.FACE_IMAGE_PATH_KEY ->
                 Json.decodeFromString<String>(value)
             NavigationConstants.DEFAULT_FACE_VERIFICATION_RESULT_KEY -> Json.decodeFromString<Boolean>(value)
-            NavigationConstants.PHOTO_UPLOAD_RESULT_KEY ->
-                Json.decodeFromString<Map<String, List<ImageResult>>>(value)
-                    .mapKeys { ImageTaskType.valueOf(it.key) }.mapValues { (_, list) -> list.map { it.toTask() } }
             else -> error("Unsupported navigation result key: $key")
         }
     }
@@ -79,19 +73,4 @@ internal class EntryResults(
         return true
     }
     fun <T> remove(key: String) { if (canWrite()) store.set(id, key, null) }
-}
-
-@Serializable
-private data class ImageResult(
-    val id: String, val originalUri: String, val taskType: String,
-    val resultUri: String?, val status: String, val errorMessage: String?,
-    val isUploaded: Boolean, val key: String?, val cloudUrl: String?,
-) {
-    fun toTask() = ImageTask(id, originalUri, ImageTaskType.valueOf(taskType), resultUri,
-        ImageTaskStatus.valueOf(status), errorMessage, isUploaded, key, cloudUrl)
-    companion object {
-        fun from(task: ImageTask) = with(task) {
-            ImageResult(id, originalUri, taskType.name, resultUri, status.name, errorMessage, isUploaded, key, cloudUrl)
-        }
-    }
 }

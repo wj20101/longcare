@@ -1,5 +1,13 @@
 package com.ytone.longcare.app
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
+import com.ytone.longcare.model.photoAccount
+import com.ytone.longcare.domain.repository.UserSessionRepository
+import com.ytone.longcare.domain.repository.OrderImageRepository
+import com.ytone.longcare.core.common.di.ApplicationScope
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
@@ -39,6 +47,10 @@ class MainApplication : Application(), SingletonImageLoader.Factory, Configurati
     @Inject
     lateinit var countdownNotificationManager: CountdownNotificationManager
 
+    @Inject @ApplicationScope lateinit var applicationScope: CoroutineScope
+    @Inject lateinit var sessions: UserSessionRepository
+    @Inject lateinit var photos: Provider<OrderImageRepository>
+
     private val postConsentInitDone = AtomicBoolean(false)
 
     override val workManagerConfiguration: Configuration
@@ -66,6 +78,11 @@ class MainApplication : Application(), SingletonImageLoader.Factory, Configurati
     fun performPostConsentInit() {
         if (!postConsentInitDone.compareAndSet(false, true)) return
         initCrashReportingIfNeeded()
+        applicationScope.launch {
+            sessions.sessionSnapshot.map { it.photoAccount() }.distinctUntilChanged().collect { account ->
+                if (account != null) photos.get().resumePendingRemovals()
+            }
+        }
         WorkManager.getInstance(this).cancelUniqueWork(UpdateWorker.LEGACY_WORK_NAME)
     }
 

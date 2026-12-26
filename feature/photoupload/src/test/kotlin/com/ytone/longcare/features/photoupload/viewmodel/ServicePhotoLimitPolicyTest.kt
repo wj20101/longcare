@@ -23,24 +23,4 @@ class ServicePhotoLimitPolicyTest {
         assertFalse(ServicePhotoLimitPolicy.canAdd(currentCount = 3, maxCount = 3))
         assertTrue(ServicePhotoLimitPolicy.canAdd(currentCount = 2, maxCount = 3))
     }
-
-    @Test
-    fun `incoming photos are trimmed to remaining category slots`() {
-        assertEquals(
-            1,
-            ServicePhotoLimitPolicy.allowedIncomingCount(
-                currentCount = 2,
-                requestedCount = 3,
-                maxCount = 3,
-            ),
-        )
-        assertEquals(
-            0,
-            ServicePhotoLimitPolicy.allowedIncomingCount(
-                currentCount = 4,
-                requestedCount = 1,
-                maxCount = 3,
-            ),
-        )
-    }
 }

@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.room.Room
 import com.ytone.longcare.data.database.LongCareDatabase
 import com.ytone.longcare.data.database.MIGRATION_3_4
+import com.ytone.longcare.data.database.MIGRATION_5_6
+import com.ytone.longcare.data.database.MIGRATION_6_7
+import com.ytone.longcare.data.database.MIGRATION_4_5
 import com.ytone.longcare.data.database.dao.OrderDao
 import com.ytone.longcare.data.database.dao.OrderElderInfoDao
 import com.ytone.longcare.data.database.dao.OrderImageDao
@@ -40,7 +43,7 @@ object DatabaseModule {
             klass = LongCareDatabase::class.java,
             name = name
         )
-            .addMigrations(MIGRATION_3_4)
+            .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .fallbackToDestructiveMigrationFrom(true, 1, 2)
             .build()
     }

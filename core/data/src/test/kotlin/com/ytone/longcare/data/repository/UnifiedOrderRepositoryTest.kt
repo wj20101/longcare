@@ -63,6 +63,7 @@ class UnifiedOrderRepositoryTest {
             orderLocalStateDao = localStateDao,
             orderProjectDao = projectDao,
             session = session,
+            database = mockk(),
         )
     }
 

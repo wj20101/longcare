@@ -1,5 +1,6 @@
 package com.ytone.longcare.features.nfc.vm
 
+import com.ytone.longcare.model.PhotoAccount
 import com.ytone.longcare.R
 import com.ytone.longcare.common.text.ResourceTextResolver
 import com.ytone.longcare.model.OrderKey
@@ -62,6 +63,7 @@ sealed class NfcSignInUiState {
         val message: String,
         val occurrenceId: Long = System.nanoTime(),
         val buglyReported: Boolean = false,
+        val needsPhotoUpload: Boolean = false,
     ) : NfcSignInUiState()
     data object Initial : NfcSignInUiState()
     data class ShowConfirmDialog(
@@ -78,9 +80,7 @@ data class EndOrderParams(
     val orderKey: OrderKey,
     val nfcDeviceId: String,
     val porjectIdList: List<Int>,
-    val beginImgList: List<String>,
-    val endImageList: List<String>,
-    val centerImgList: List<String>,
+    val photoAccount: PhotoAccount,
     val endType: Int
 )
 
@@ -102,6 +102,7 @@ internal data class NfcUserMessages(
     val locationUnavailable: String,
     val workflowInterrupted: String = locationUnavailable,
     val submissionInterrupted: String = networkError,
+    val photosRequired: String = networkError,
 )
 
 internal fun ResourceTextResolver.nfcUserMessages(): NfcUserMessages = NfcUserMessages(
@@ -111,4 +112,5 @@ internal fun ResourceTextResolver.nfcUserMessages(): NfcUserMessages = NfcUserMe
     locationUnavailable = text(R.string.nfc_location_unavailable),
     workflowInterrupted = text(R.string.nfc_workflow_interrupted),
     submissionInterrupted = text(R.string.nfc_submission_interrupted),
+    photosRequired = text(R.string.service_checkout_photos_incomplete),
 )

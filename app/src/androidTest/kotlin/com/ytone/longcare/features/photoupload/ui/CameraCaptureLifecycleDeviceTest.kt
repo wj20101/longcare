@@ -1,5 +1,7 @@
 package com.ytone.longcare.features.photoupload.ui
 
+import java.lang.reflect.Proxy
+import com.ytone.longcare.domain.repository.OrderPhotoStore
 import android.Manifest
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
@@ -75,6 +77,10 @@ import org.junit.runner.RunWith
 class CameraCaptureLifecycleDeviceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private val noOrderPhotos = Proxy.newProxyInstance(
+        OrderPhotoStore::class.java.classLoader, arrayOf(OrderPhotoStore::class.java),
+    ) { _, method, _ -> error("Sales camera unexpectedly called " + method.name) } as OrderPhotoStore
+
     private enum class AfterCapture { RESUME, CHANGE_ACCOUNT, EXIT, CAMERA_POPPED }
 
     @Test fun sameCameraReturnsItsPhotoOnceAfterPause() = verifyCapture(AfterCapture.RESUME)
@@ -112,7 +118,7 @@ class CameraCaptureLifecycleDeviceTest {
         }
         val session = CameraTestSession()
         val config = object : WatermarkConfigProvider { override suspend fun getSyLogoImg() = "" }
-        val camera = CameraViewModel(config, TestLocation, UnifiedImagePipeline(context, encoder), session)
+        val camera = CameraViewModel(config, TestLocation, UnifiedImagePipeline(context, encoder), session, noOrderPhotos)
         val models = ViewModelStore().apply { put("camera", camera) }
         val cameraVisible = mutableStateOf(true)
         val caller = AppNavEntry(HomeRoute)
@@ -126,11 +132,11 @@ class CameraCaptureLifecycleDeviceTest {
         val existingInputs = activity.cacheDir.listFiles().orEmpty().toSet()
         try {
             compose.setContent {
-                if (cameraVisible.value) CameraScreen(CameraActions { uri ->
+                if (cameraVisible.value) CameraScreen(CameraActions(onOrderPhotoSaved = { error("Not an order") }, onImageCaptured = { uri ->
                     callbacks.add(File(requireNotNull(Uri.parse(uri).path)))
                     cameraVisible.value = false
                     cameraPage.returnResult(key, uri)
-                }, data, camera)
+                }), data, viewModel = camera)
             }
             compose.waitUntil(20_000) {
                 compose.runOnIdle {
@@ -217,13 +223,14 @@ class CameraCaptureLifecycleDeviceTest {
         val location = object : LocationFacade by TestLocation {
             override suspend fun acquireCurrentLocation() = fix.await()
         }
-        val camera = CameraViewModel(config, location, UnifiedImagePipeline(activity.applicationContext, Dispatchers.IO), CameraTestSession())
+        val camera = CameraViewModel(config, location, UnifiedImagePipeline(activity.applicationContext, Dispatchers.IO), CameraTestSession(), noOrderPhotos)
         val models = ViewModelStore().apply { put("camera", camera) }
         fun logo() = activity.findViewById<ImageView>(R.id.logoImageView)
         try {
             SingletonImageLoader.setUnsafe(loader)
             compose.setContent {
-                CameraScreen(CameraActions { error("No photo requested") }, WatermarkData("服务前", "", "", ""), camera)
+                CameraScreen(CameraActions({ error("No photo requested") }, { error("Not an order") }),
+                    WatermarkData("服务前", "", "", ""), viewModel = camera)
             }
             compose.waitUntil(10_000) { compose.runOnIdle { logo()?.result is ErrorResult } }
             val failure = compose.runOnIdle { logo().result }

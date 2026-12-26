@@ -125,19 +125,11 @@ fun OrderImageEntityDb.toModel(): OrderImageEntity = OrderImageEntity(
     cloudUrl = cloudUrl,
     errorMessage = errorMessage,
     createdAt = createdAt,
-    updatedAt = updatedAt
-)
-
-fun OrderImageEntity.toDb(): OrderImageEntityDb = OrderImageEntityDb(
-    id = id,
-    orderId = orderId,
-    imageType = imageType,
-    localUri = localUri,
-    localPath = localPath,
-    uploadStatus = uploadStatus,
-    cloudKey = cloudKey,
-    cloudUrl = cloudUrl,
-    errorMessage = errorMessage,
-    createdAt = createdAt,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    captureId = captureId,
+    captureOwner = captureOwner,
+    capturePlanId = capturePlanId,
+    objectKey = objectKey,
+    binding = binding,
+    needsRetake = fileState == PhotoFileState.RETAKE,
 )

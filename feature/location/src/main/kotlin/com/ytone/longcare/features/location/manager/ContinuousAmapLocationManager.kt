@@ -300,7 +300,7 @@ class ContinuousAmapLocationManager(
                 }
             }
             val event = when {
-                raw.errorCode != AMapLocation.LOCATION_SUCCESS -> LocationAcquisition.Failure(locationFailure(raw.errorCode), sample)
+                raw.errorCode != AMapLocation.LOCATION_SUCCESS -> LocationAcquisition.Failure(locationFailure(raw), sample)
                 !LocationQuality.hasSourceSince(sample, session.firstSourceElapsedRealtime) ->
                     LocationAcquisition.Failure(LocationFailure.QUALITY)
                 else -> LocationAcquisition.Success(sample)

@@ -1,5 +1,6 @@
 package com.ytone.longcare.navigation
 
+import com.ytone.longcare.model.OrderPhotoTarget
 import androidx.annotation.Keep
 import com.ytone.longcare.model.WatermarkData
 import kotlinx.serialization.Serializable
@@ -132,7 +133,7 @@ data class UserServiceRecordRoute(val userId: Long, val userName: String, val us
  */
 @Keep
 @Serializable
-data class CameraRoute(val watermarkData: WatermarkData) : AppRoute
+data class CameraRoute(val watermarkData: WatermarkData, val target: OrderPhotoTarget? = null) : AppRoute
 
 /**
  * 手动人脸捕获页面路由

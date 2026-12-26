@@ -1,5 +1,14 @@
 package com.ytone.longcare.features.photoupload.ui
 
+import org.junit.Assert.assertFalse
+import kotlinx.coroutines.launch
+import io.mockk.slot
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.camera.core.ImageCapture
+import org.junit.Assert.assertNull
+import com.ytone.longcare.domain.repository.OrderPhotoOutput
 import android.app.Application
 import android.graphics.Canvas
 import android.graphics.Color
@@ -64,7 +73,7 @@ class CameraDispatchLocationTest {
         Dispatchers.setMain(main)
         val sessions = mockk<UserSessionRepository> { every { sessionSnapshot } returns session }
         val branding = mockk<WatermarkConfigProvider> { coEvery { getSyLogoImg() } returns "" }
-        viewModel = CameraViewModel(branding, locations, mockk(), sessions)
+        viewModel = CameraViewModel(branding, locations, mockk(), sessions, mockk())
         models.put("camera", viewModel)
     }
 
@@ -102,7 +111,7 @@ class CameraDispatchLocationTest {
         var failure: LocationFailure? = null
         takePhoto(
             context = context, watermarkData = WatermarkData("服务前", "", "", ""), previewLogo = logo,
-            isFrontCamera = false, lifecycle = mockk(),
+            lifecycle = mockk(),
             captureImage = { file, prepare ->
                 camera.saveLocatedImage(context, file, viewModel, prepare, { error("Unexpected shutter") }) { failure = it }
             },
@@ -137,6 +146,74 @@ class CameraDispatchLocationTest {
             verify(exactly = 0) { camera.takePicture(any(), any(), any()) }
         } finally {
             file.delete()
+        }
+    }
+
+    @Test fun expiryWhileRecordingTheShutterReleasesOnlyTheUnfiredReservation() = runTest(main) {
+        val sample = LocationResult(30.2, 120.3, "amap")
+        var fresh = true
+        val output = mockk<OrderPhotoOutput>(relaxed = true)
+        coEvery { output.markShutter() } coAnswers { fresh = false }
+        every { locations.isUsable(sample) } answers { fresh }
+        coEvery { locations.acquireCurrentLocation() } returns LocationAcquisition.Success(sample)
+        viewModel.onCameraResume(true)
+        var failure: LocationFailure? = null
+        val stamp = camera.saveLocatedImage(context, File(context.cacheDir, "unfired.jpg"), viewModel,
+            { true }, { error("Location expired before dispatch") }, output) { failure = it }
+        assertNull(stamp)
+        assertEquals(LocationFailure.QUALITY, failure)
+        coVerify(exactly = 1) { output.cancelUnfiredShutter() }
+        verify(exactly = 0) { camera.takePicture(any(), any(), any()) }
+    }
+
+    @Test fun successfulCameraXCallbackDuringPauseDeliversSalesPhotoOnceAfterResume() = runTest(main) {
+        val page = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+        }
+        val callback = slot<ImageCapture.OnImageSavedCallback>()
+        every { camera.takePicture(any<ImageCapture.OutputFileOptions>(), any(), capture(callback)) } returns Unit
+        val sample = LocationResult(30.2, 120.3, "amap")
+        coEvery { locations.acquireCurrentLocation() } returns LocationAcquisition.Success(sample)
+        every { locations.isUsable(sample) } returns true
+        viewModel.onCameraResume(true)
+        lateinit var input: File
+        var dispatched = false
+        val deliveries = mutableListOf<File>()
+        val encoded = File.createTempFile("encoded", ".jpg", context.cacheDir)
+        try {
+            val shutter = launch {
+                takePhoto(context, WatermarkData("销售", "", "", ""), null, page.lifecycle,
+                    captureImage = { file, prepare ->
+                        input = file
+                        camera.saveLocatedImage(context, file, viewModel, prepare, { dispatched = true }) {
+                            error("Unexpected location error")
+                        }
+                    },
+                    processCapturedImage = { request ->
+                        assertTrue(request.temporaryCaptureFile.isFile)
+                        encoded
+                    },
+                ) { photo -> deliveries.add(photo) }
+            }
+            runCurrent()
+            assertTrue(dispatched)
+            page.lifecycle.currentState = Lifecycle.State.STARTED
+            viewModel.onCameraPause()
+            input.writeText("camera input")
+            callback.captured.onImageSaved(mockk(relaxed = true))
+            runCurrent()
+            assertTrue(shutter.isActive)
+            assertTrue(deliveries.isEmpty())
+            assertTrue(encoded.isFile)
+            viewModel.onCameraResume(true)
+            page.lifecycle.currentState = Lifecycle.State.RESUMED
+            runCurrent()
+            shutter.join()
+            assertEquals(listOf(encoded), deliveries)
+            assertFalse(input.exists())
+            assertTrue(encoded.isFile)
+        } finally {
+            encoded.delete()
         }
     }
 }

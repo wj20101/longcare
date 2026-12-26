@@ -95,7 +95,12 @@ fun NfcWorkflowScreen(
                         )
                     },
                     onRetryClick = {
-                        nfcViewModel.retryLocation(requestLocation)
+                        if ((uiState as? NfcSignInUiState.Error)?.needsPhotoUpload == true) {
+                            nfcViewModel.resetState()
+                            actions.onNavigateToPhotoUpload(orderKey)
+                        } else {
+                            nfcViewModel.retryLocation(requestLocation)
+                        }
                     }
                 )
             },

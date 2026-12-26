@@ -203,8 +203,10 @@ class LocationReportingManager @Inject constructor(
         if (current?.owner == owner) stopReporting()
     }
 
-    override fun onOrderEnded(orderId: Long) = synchronized(lifecycleLock) {
-        if (current?.orderId != orderId) return@synchronized
+    override fun onOrderEnded(orderId: Long, expectedOwner: String?) = synchronized(lifecycleLock) {
+        val active = current?.takeIf { it.orderId == orderId } ?: return@synchronized
+        val actor = active.login.locationAccount()
+        if (expectedOwner != null && expectedOwner != "${actor.companyId}:${actor.accountId}:${actor.userId}") return@synchronized
         stopLocked()
         _orderState.value = ServiceOrderStateModel(
             orderId = orderId,

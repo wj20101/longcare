@@ -1,5 +1,6 @@
 package com.ytone.longcare.navigation
 
+import com.ytone.longcare.model.OrderPhotoTarget
 import com.ytone.longcare.features.userlist.ui.UserListType
 import com.ytone.longcare.model.WatermarkData
 
@@ -52,13 +53,15 @@ fun AppNavigator.navigateToServiceCountdown(orderParams: OrderNavParams, project
 fun AppNavigator.navigateToEndServiceSelection(
     orderParams: OrderNavParams,
     endType: Int,
-    projectIdList: List<Int> = emptyList()
+    projectIdList: List<Int>,
+    photoOwner: String
 ) {
     navigateWhenResumed(
         EndServiceSelectionRoute(
             orderParams = orderParams,
             endType = endType,
-            initialProjectIdList = projectIdList
+            initialProjectIdList = projectIdList,
+            photoOwner = photoOwner
         )
     )
 }
@@ -98,8 +101,8 @@ fun AppNavigator.navigateToUserServiceRecord(userId: Long, userName: String, use
     navigate(UserServiceRecordRoute(userId, userName, userAddress))
 }
 
-fun AppNavigator.navigateToCamera(watermarkData: WatermarkData) {
-    navigate(CameraRoute(watermarkData))
+fun AppNavigator.navigateToCamera(watermarkData: WatermarkData, target: OrderPhotoTarget? = null) {
+    navigate(CameraRoute(watermarkData, target))
 }
 
 fun AppNavigator.navigateToManualFaceCapture() {

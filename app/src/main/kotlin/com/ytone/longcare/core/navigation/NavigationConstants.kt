@@ -6,12 +6,6 @@ package com.ytone.longcare.core.navigation
  */
 object NavigationConstants {
     /**
-     * 用于从 `SavedStateHandle` 检索照片上传过程结果的键。
-     * 结果通常是一个包含成功上传图像的 `Map<ImageTaskType, List<ImageTask>>`。
-     */
-    const val PHOTO_UPLOAD_RESULT_KEY = "photo_upload_result"
-
-    /**
      * 用于通过 `SavedStateHandle` 从 `CameraScreen` 检索新捕获图像的 URI 的键。
      * 该值为图像 URI 的 `String` 表示形式。
      */

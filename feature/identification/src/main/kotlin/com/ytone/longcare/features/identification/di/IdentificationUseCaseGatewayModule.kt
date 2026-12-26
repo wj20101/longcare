@@ -4,11 +4,9 @@ import com.ytone.longcare.domain.facecache.FaceCacheCleaner
 import com.ytone.longcare.features.identification.data.CheckFaceGatewayImpl
 import com.ytone.longcare.features.identification.data.IdentificationFaceDataSource
 import com.ytone.longcare.features.identification.data.SetupFaceGatewayImpl
-import com.ytone.longcare.features.identification.data.UploadElderPhotoGatewayImpl
 import com.ytone.longcare.features.identification.data.VerifyServicePersonDataGatewayImpl
 import com.ytone.longcare.features.identification.domain.CheckFaceGateway
 import com.ytone.longcare.features.identification.domain.SetupFaceGateway
-import com.ytone.longcare.features.identification.domain.UploadElderPhotoGateway
 import com.ytone.longcare.features.identification.domain.VerifyServicePersonDataGateway
 import dagger.Binds
 import dagger.Module
@@ -28,11 +26,6 @@ abstract class IdentificationUseCaseGatewayModule {
     abstract fun bindVerifyServicePersonDataGateway(
         impl: VerifyServicePersonDataGatewayImpl,
     ): VerifyServicePersonDataGateway
-
-    @Binds
-    abstract fun bindUploadElderPhotoGateway(
-        impl: UploadElderPhotoGatewayImpl,
-    ): UploadElderPhotoGateway
 
     @Binds
     abstract fun bindSetupFaceGateway(

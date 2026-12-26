@@ -1,5 +1,6 @@
 package com.ytone.longcare.data.cos.repository
 
+import com.ytone.longcare.data.repository.UserSessionTracker
 import android.content.Context
 import com.tencent.cos.xml.CosXmlService
 import com.tencent.cos.xml.CosXmlServiceConfig
@@ -66,6 +67,7 @@ internal suspend fun runSyncCredentialRefresh(
 class CosRepositoryImpl @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val apiService: LongCareApiService,
+    private val sessions: UserSessionTracker,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : CosRepository {
 
@@ -80,6 +82,17 @@ class CosRepositoryImpl @Inject constructor(
     private val services = ConcurrentHashMap<Int, CosXmlService>()
     private val configCache = CosConfigCache(TOKEN_REFRESH_THRESHOLD_SECONDS)
 
+    private val photoSessionLock = Mutex()
+    private var photoGeneration: Long? = null
+
+    private suspend fun preparePhotoSession(generation: Long) = photoSessionLock.withLock {
+        sessions.requireCurrent(generation)
+        if (photoGeneration != generation) {
+            clearCache()
+            photoGeneration = generation
+        }
+    }
+
     private val objectOperationDelegate by lazy {
         CosObjectOperationDelegate(
             apiService = apiService,
@@ -87,7 +100,8 @@ class CosRepositoryImpl @Inject constructor(
             tag = TAG,
             getCosService = { folderType -> getCosService(folderType) },
             getValidCosConfig = { folderType -> getValidCosConfig(folderType) },
-            clearCache = { clearCache() }
+            clearCache = { clearCache() },
+            checkPhotoSession = sessions::requireCurrent
         )
     }
 
@@ -137,6 +151,7 @@ class CosRepositoryImpl @Inject constructor(
 
     private suspend fun refreshCosConfig(folderType: Int): CosConfig = withContext(ioDispatcher) {
         try {
+            val generation = sessions.sessionSnapshot.value.generation
             logD("Refreshing COS config...", tag = TAG)
             when (
                 val response =
@@ -147,6 +162,7 @@ class CosRepositoryImpl @Inject constructor(
                 is ApiResult.Success -> {
                     val token = response.data
                     val config = token.toCosConfig()
+                    if (sessions.sessionSnapshot.value.generation != generation) throw CancellationException("COS session changed")
                     configCache.update(folderType, config)
                     logD(
                         "COS config refreshed successfully for folderType: $folderType, expires at: ${config.expiredTime}",
@@ -201,7 +217,16 @@ class CosRepositoryImpl @Inject constructor(
         logD("Cache cleared", tag = TAG)
     }
 
+    override suspend fun photoObjectKey(folderType: Int, uniqueName: String, generation: Long): String {
+        preparePhotoSession(generation)
+        val prefix = getValidCosConfig(folderType).fileKeyPre
+        require(prefix.isNotBlank() && '/' !in uniqueName)
+        sessions.requireCurrent(generation)
+        return prefix + uniqueName
+    }
+
     override suspend fun uploadFile(params: UploadParams): CosUploadResult {
+        params.photoSessionGeneration?.let { preparePhotoSession(it) }
         return objectOperationDelegate.uploadFile(params)
     }
 
@@ -228,7 +253,8 @@ class CosRepositoryImpl @Inject constructor(
         return objectOperationDelegate.fileExists(key)
     }
 
-    override suspend fun getFileSize(key: String): Long? {
-        return objectOperationDelegate.getFileSize(key)
+    override suspend fun getFileSize(key: String, generation: Long): Long? {
+        preparePhotoSession(generation)
+        return objectOperationDelegate.getFileSize(key, generation)
     }
 }

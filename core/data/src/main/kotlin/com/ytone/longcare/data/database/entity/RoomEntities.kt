@@ -6,6 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.ytone.longcare.model.ImageUploadStatus
+import com.ytone.longcare.model.ElderPhotoBinding
 import com.ytone.longcare.model.ImageType
 import com.ytone.longcare.model.LocalOrderStatus
 
@@ -162,6 +163,8 @@ data class OrderProjectEntityDb(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+enum class PhotoFileState { RESERVED, CAPTURING, RETAKE, READY, REMOVING }
+
 @Entity(
     tableName = "order_images",
     foreignKeys = [
@@ -175,7 +178,8 @@ data class OrderProjectEntityDb(
     indices = [
         Index(value = ["order_id"]),
         Index(value = ["order_id", "image_type"]),
-        Index(value = ["upload_status"])
+        Index(value = ["upload_status"]),
+        Index(value = ["capture_id"], unique = true)
     ]
 )
 data class OrderImageEntityDb(
@@ -201,7 +205,16 @@ data class OrderImageEntityDb(
     @ColumnInfo(name = "created_at", defaultValue = "0")
     val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at", defaultValue = "0")
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "capture_id") val captureId: String? = null,
+    @ColumnInfo(name = "capture_owner") val captureOwner: String? = null,
+    @ColumnInfo(name = "capture_plan_id") val capturePlanId: Int? = null,
+    @ColumnInfo(name = "file_state", defaultValue = "'READY'")
+    val fileState: PhotoFileState = PhotoFileState.READY,
+    @ColumnInfo(name = "object_key") val objectKey: String? = null,
+    @ColumnInfo(name = "binding") val binding: ElderPhotoBinding? = null,
+    @ColumnInfo(name = "jpeg_size") val jpegSize: Long? = null,
+    @ColumnInfo(name = "jpeg_sha256") val jpegSha256: String? = null,
 ) {
     fun getImageTypeEnum(): ImageType = ImageType.fromValue(imageType)
 

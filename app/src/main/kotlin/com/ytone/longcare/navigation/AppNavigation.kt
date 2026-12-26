@@ -23,9 +23,12 @@ import androidx.navigation3.ui.NavDisplay
 import com.ytone.longcare.MainViewModel
 import com.ytone.longcare.app.MainApplication
 import com.ytone.longcare.common.utils.PrivacyConsentManager
+import com.ytone.longcare.model.photoOwner
 import com.ytone.longcare.domain.repository.SessionState
 import com.ytone.longcare.features.update.ui.AppUpdateDialog
 import com.ytone.longcare.features.update.viewmodel.AppUpdateViewModel
+
+internal fun SessionState.navigationIdentity(): String = user?.photoOwner() ?: "anonymous"
 
 private fun resolveStartDestination(sessionState: SessionState): AppRoute? = when (sessionState) {
     is SessionState.Unknown -> null
@@ -70,7 +73,7 @@ fun MainApp(
         SplashScreen()
     } else {
         AppNavigation(startDestination = startDestination,
-            sessionIdentity = sessionState.user?.userId?.toString() ?: "anonymous")
+            sessionIdentity = sessionState.navigationIdentity())
     }
 
     appVersionModel?.let {

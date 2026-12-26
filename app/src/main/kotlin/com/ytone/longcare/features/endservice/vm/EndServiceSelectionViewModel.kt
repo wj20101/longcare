@@ -8,9 +8,11 @@ import com.ytone.longcare.model.OrderKey
 import com.ytone.longcare.model.ServiceProjectM
 import com.ytone.longcare.model.result.ApiResult
 import com.ytone.longcare.common.text.ResourceTextResolver
+import com.ytone.longcare.domain.repository.UserSessionRepository
+import com.ytone.longcare.model.photoAccount
+import com.ytone.longcare.model.PhotoEntryAccount
 import com.ytone.longcare.domain.repository.OrderDetailRepository
 import com.ytone.longcare.domain.repository.OrderImageRepository
-import com.ytone.longcare.domain.order.CheckoutPhotos
 import com.ytone.longcare.navigation.EndOderInfo
 import com.ytone.longcare.R
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -32,6 +34,7 @@ class EndServiceSelectionViewModel @Inject constructor(
     private val unifiedOrderRepository: OrderDetailRepository,
     private val textResolver: ResourceTextResolver,
     private val imageRepository: OrderImageRepository,
+    private val sessions: UserSessionRepository,
 ) : ViewModel() {
 
     // 页面状态
@@ -49,63 +52,52 @@ class EndServiceSelectionViewModel @Inject constructor(
     val isPreparingCheckout = _isPreparingCheckout.asStateFlow()
     private var activeOrder: OrderKey? = null
     private var initialization: Job? = null
+    private var initialIds = emptyList<Int>()
 
-    /**
-     * 初始化数据
-     * @param orderKey 订单键
-     * @param initialSelectedIds 初始选中的项目ID列表（开始服务时选择的项目）
-     */
-    fun initData(orderKey: OrderKey, initialSelectedIds: List<Int>) {
+    private val entryAccount = PhotoEntryAccount(sessions.sessionSnapshot.value.photoAccount())
+
+    fun ownsSelection(owner: String?) = entryAccount.current(owner, sessions.sessionSnapshot.value.photoAccount()) != null
+
+    /** 只向打开签退页的账号展示开始服务时选中的项目。 */
+    fun initData(orderKey: OrderKey, initialSelectedIds: List<Int>, owner: String?) {
+        if (activeOrder == orderKey && initialIds == initialSelectedIds && ownsSelection(owner) &&
+            _uiState.value == EndServiceSelectionUiState.Success) return
         initialization?.cancel()
         activeOrder = orderKey
+        initialIds = initialSelectedIds.toList()
         _uiState.value = EndServiceSelectionUiState.Loading
         _selectedProjectIds.value = emptySet()
         _projectList.value = emptyList()
+        if (!ownsSelection(owner)) {
+            _uiState.value = EndServiceSelectionUiState.Error(textResolver.text(R.string.nfc_submission_interrupted))
+            return
+        }
         initialization = viewModelScope.launch {
-            // 尝试获取缓存的订单详情
-            val cachedOrderInfo = unifiedOrderRepository.getCachedOrderInfo(orderKey)
-            if (cachedOrderInfo != null) {
-                // 只显示开始服务时选择的项目（过滤后的列表）
-                val selectedProjects = (cachedOrderInfo.projectList ?: emptyList())
-                    .filter { initialSelectedIds.contains(it.projectId) }
-                _projectList.value = selectedProjects
-                // 默认全部选中
-                _selectedProjectIds.value = selectedProjects.map { it.projectId }.toSet()
-                _uiState.value = EndServiceSelectionUiState.Success
-            } else {
-                // 如果没有缓存，尝试从网络加载
-                val result = unifiedOrderRepository.getOrderInfo(orderKey)
-                currentCoroutineContext().ensureActive()
-                if (activeOrder != orderKey) return@launch
-                when (result) {
-                    is ApiResult.Success -> {
-                        // 只显示开始服务时选择的项目（过滤后的列表）
-                        val selectedProjects = (result.data.projectList ?: emptyList())
-                            .filter { initialSelectedIds.contains(it.projectId) }
-                        _projectList.value = selectedProjects
-                        // 默认全部选中
-                        _selectedProjectIds.value = selectedProjects.map { it.projectId }.toSet()
-                        _uiState.value = EndServiceSelectionUiState.Success
-                    }
-                    is ApiResult.Failure -> {
-                        _uiState.value = EndServiceSelectionUiState.Error(result.message)
-                    }
-                    is ApiResult.Exception -> {
-                        DiagnosticEventTracker.trackError(
-                            category = END_SERVICE_DIAGNOSTIC_CATEGORY,
-                            event = "end_service_project_load_exception",
-                            description = "结束服务项目列表加载异常",
-                            throwable = result.exception,
-                            extras = mapOf(
-                                "orderId" to orderKey.orderId,
-                                "planId" to orderKey.planId,
-                                "initialSelectedCount" to initialSelectedIds.size,
-                            ),
-                        )
-                        _uiState.value = EndServiceSelectionUiState.Error(
-                            textResolver.text(R.string.end_service_project_load_failed),
-                        )
-                    }
+            val cached = unifiedOrderRepository.getCachedOrderInfo(orderKey)
+            val result = cached?.let { ApiResult.Success(it) } ?: unifiedOrderRepository.getOrderInfo(orderKey)
+            currentCoroutineContext().ensureActive()
+            if (!ownsSelection(owner)) {
+                _uiState.value = EndServiceSelectionUiState.Error(textResolver.text(R.string.nfc_submission_interrupted))
+                return@launch
+            }
+            _uiState.value = when (result) {
+                is ApiResult.Success -> {
+                    val selected = result.data.projectList.orEmpty().filter { it.projectId in initialSelectedIds }
+                    _projectList.value = selected
+                    _selectedProjectIds.value = selected.map { it.projectId }.toSet()
+                    EndServiceSelectionUiState.Success
+                }
+                is ApiResult.Failure -> EndServiceSelectionUiState.Error(result.message)
+                is ApiResult.Exception -> {
+                    DiagnosticEventTracker.trackError(
+                        category = END_SERVICE_DIAGNOSTIC_CATEGORY,
+                        event = "end_service_project_load_exception",
+                        description = "结束服务项目列表加载异常",
+                        throwable = result.exception,
+                        extras = mapOf("orderId" to orderKey.orderId, "planId" to orderKey.planId,
+                            "initialSelectedCount" to initialSelectedIds.size),
+                    )
+                    EndServiceSelectionUiState.Error(textResolver.text(R.string.end_service_project_load_failed))
                 }
             }
         }
@@ -157,18 +149,23 @@ class EndServiceSelectionViewModel @Inject constructor(
         return _selectedProjectIds.value.toList()
     }
 
-    suspend fun prepareCheckout(orderKey: OrderKey, endType: Int): CheckoutPreparation? {
+    suspend fun prepareCheckout(orderKey: OrderKey, endType: Int, owner: String?): CheckoutPreparation? {
+        fun interrupted() = CheckoutPreparation.Rejected(textResolver.text(R.string.nfc_submission_interrupted))
+        if (!ownsSelection(owner)) return interrupted()
         if (_isPreparingCheckout.value || activeOrder != orderKey) return null
         val projectIds = getConfirmedProjectIds()
         if (projectIds.isEmpty()) return CheckoutPreparation.Rejected(textResolver.text(R.string.end_service_selection_required))
         _isPreparingCheckout.value = true
         try {
-            val images = imageRepository.getImagesByOrderId(orderKey)
+            val account = imageRepository.checkoutAccountIfReady(orderKey)
             currentCoroutineContext().ensureActive()
-            if (activeOrder != orderKey) return null
-            val photos = CheckoutPhotos.from(orderKey, images)
-                ?: return CheckoutPreparation.Rejected(textResolver.text(R.string.service_checkout_photos_incomplete))
-            return CheckoutPreparation.Ready(EndOderInfo(projectIds, photos.before, photos.center, photos.after, endType))
+            if (activeOrder != orderKey || projectIds != getConfirmedProjectIds()) return null
+            if (!ownsSelection(owner)) return interrupted()
+            if (account == null) return CheckoutPreparation.Rejected(
+                textResolver.text(R.string.service_checkout_photos_incomplete), needsPhotos = true,
+            )
+            if (entryAccount.current(owner, account) == null) return interrupted()
+            return CheckoutPreparation.Ready(EndOderInfo(projectIds, account.owner, endType))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -192,7 +189,7 @@ class EndServiceSelectionViewModel @Inject constructor(
 
 sealed interface CheckoutPreparation {
     data class Ready(val info: EndOderInfo) : CheckoutPreparation
-    data class Rejected(val message: String) : CheckoutPreparation
+    data class Rejected(val message: String, val needsPhotos: Boolean = false) : CheckoutPreparation
 }
 
 sealed class EndServiceSelectionUiState {

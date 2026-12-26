@@ -42,7 +42,13 @@ data class OrderImageEntity(
     // ========== 时间戳 ==========
     val createdAt: Long = System.currentTimeMillis(),
     
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val captureId: String? = null,
+    val captureOwner: String? = null,
+    val capturePlanId: Int? = null,
+    val objectKey: String? = null,
+    val binding: ElderPhotoBinding? = null,
+    val needsRetake: Boolean = false,
 ) {
     /**
      * 获取图片类型枚举

@@ -1,5 +1,6 @@
 package com.ytone.longcare.data.database
 
+import com.ytone.longcare.data.database.entity.PhotoCheckoutEntity
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import com.ytone.longcare.data.database.dao.OrderDao
@@ -31,9 +32,10 @@ import com.ytone.longcare.data.database.entity.OrderProjectEntityDb
         OrderElderInfoEntityDb::class,
         OrderLocalStateEntityDb::class,
         OrderProjectEntityDb::class,
+        PhotoCheckoutEntity::class,
         OrderImageEntityDb::class
     ],
-    version = 4,
+    version = 7,
     exportSchema = true
 )
 abstract class LongCareDatabase : RoomDatabase() {
@@ -46,6 +48,6 @@ abstract class LongCareDatabase : RoomDatabase() {
     
     companion object {
         const val DATABASE_NAME = "longcare_database"
-        const val DATABASE_VERSION = 4
+        const val DATABASE_VERSION = 7
     }
 }

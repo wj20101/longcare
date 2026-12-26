@@ -70,11 +70,14 @@ internal class NfcScanWorkflowDelegate(
     private suspend fun processScan(scan: PendingNfcScan, request: suspend () -> LocationRequestResult) {
         if (scan.signInMode == SignInMode.END_ORDER) {
             val info = scan.endOderInfo ?: return
-            // Only the read-only precheck may be retried from the original scan.
-            retryScan = scan
-            orderDelegate.endOrder(scan.orderKey, scan.tagId, info.projectIdList, info.beginImgList,
-                info.endImgList, info.centerImgList, info.endType,
-                onPrecheckFinished = { retryScan = null }, requestLocation = request)
+            val account = orderDelegate.accountForRoute(info.photoOwner)
+            if (account == null) orderDelegate.showError(userMessages.workflowInterrupted)
+            else orderDelegate.runFromUi {
+                // Retry only an interrupted read-only precheck. Never replay a submitted checkout.
+                retryScan = scan
+                orderDelegate.endOrder(scan.orderKey, scan.tagId, info.projectIdList, account, info.endType,
+                    onPrecheckFinished = { retryScan = null }, requestLocation = request)
+            }
             return
         }
         retryScan = scan
@@ -234,6 +237,11 @@ internal class NfcScanWorkflowDelegate(
         val loading = uiState.value as? NfcSignInUiState.Loading ?: return
         if (loading.reason == NfcLoadingReason.WAITING_FOR_LOCATION_PERMISSION) return
         if (loading.reason == NfcLoadingReason.SUBMITTING) {
+            if (workflowIdentity?.signInMode == SignInMode.END_ORDER) {
+                // A final checkout belongs to the ViewModel. A detached precheck can be scanned again.
+                if (!orderDelegate.hasLiveSubmission) orderDelegate.resetState()
+                return
+            }
             // A canceled HTTP call may already have reached the server. Never re-play it merely
             // because a new Activity attaches; require the user to reconcile the order first.
             pendingPermissionScan = null
@@ -249,6 +257,7 @@ internal class NfcScanWorkflowDelegate(
     }
 
     fun clear() {
+        orderDelegate.cancelSubmission()
         detach()
         workflowIdentity = null
         pendingNfcData.value = null

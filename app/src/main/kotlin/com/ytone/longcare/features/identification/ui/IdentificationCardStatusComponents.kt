@@ -101,7 +101,9 @@ internal fun IdentificationCardStatusArea(
                     photoUploadState is PhotoUploadState.Uploading
                 )
 
-            if (isProcessing) {
+            if (photoUploadState is PhotoUploadState.NeedsReview && personType == IdentificationPersonType.ELDER) {
+                androidx.compose.material3.Text(stringResource(com.ytone.longcare.R.string.nfc_submission_interrupted))
+            } else if (isProcessing) {
                 val statusText = if (photoUploadState is PhotoUploadState.Uploading) {
                     stringResource(R.string.identification_uploading)
                 } else {
