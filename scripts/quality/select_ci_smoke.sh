@@ -7,6 +7,7 @@ head="${HEAD_REF:-HEAD}"
 run_build=false
 run_instrumentation=false
 classes=(com.ytone.longcare.smoke.MainActivitySmokeTest)
+alarm_class=""
 data_classes=""
 photo_classes=""
 add_class() {
@@ -16,6 +17,10 @@ add_class() {
     [[ "$existing" == "$candidate" ]] && return 0
   done
   classes+=("$candidate")
+}
+alarm_tests() {
+  run_instrumentation=true
+  alarm_class=com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownBackgroundInitializationTest
 }
 navigation_tests() {
   add_class com.ytone.longcare.navigation.Navigation3StateTest
@@ -73,7 +78,7 @@ all_smoke() {
   add_class com.ytone.longcare.features.countdown.service.AlarmRingtonePlaybackIntegrationTest
   add_class com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownPermissionFlowTest
   add_class com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownDialogsTest
-  add_class com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownBackgroundInitializationTest
+  alarm_tests
   add_class com.ytone.longcare.core.ui.permission.BackgroundSettingsDialogTest
   add_class com.ytone.longcare.platform.location.LocationPermissionUiTest
   add_class com.ytone.longcare.platform.location.AmapContinuousRecoveryTest
@@ -127,14 +132,14 @@ else
         core/common/src/*/com/ytone/longcare/common/utils/DeviceCompatibilityHelper*|core/common/src/main/res/*|core/ui/src/main/*/com/ytone/longcare/core/ui/permission/*|core/ui/src/main/res/*|app/src/main/*/com/ytone/longcare/features/selectservice/*|app/src/androidTest/*/com/ytone/longcare/core/ui/permission/*)
           add_class com.ytone.longcare.core.ui.permission.BackgroundSettingsDialogTest ;;
         app/src/main/*/com/ytone/longcare/presentation/countdown/*|app/src/androidTest/*/com/ytone/longcare/presentation/countdown/*)
-          add_class com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownBackgroundInitializationTest ;;
+          alarm_tests ;;
         app/src/main/*/com/ytone/longcare/features/service/*|app/src/main/*/com/ytone/longcare/features/servicecountdown/*|app/src/main/*/com/ytone/longcare/features/countdown/*|feature/servicecountdown/*|feature/location/*|app/src/androidTest/*/com/ytone/longcare/features/service/*|app/src/androidTest/*/com/ytone/longcare/features/servicecountdown/*|app/src/androidTest/*/com/ytone/longcare/features/countdown/*)
           add_class com.ytone.longcare.features.service.ServiceTimeNotificationIntegrationTest
           add_class com.ytone.longcare.features.countdown.manager.CountdownAlarmPermissionFallbackIntegrationTest
           add_class com.ytone.longcare.features.countdown.service.AlarmRingtonePlaybackIntegrationTest
           add_class com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownPermissionFlowTest
           add_class com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownDialogsTest
-          add_class com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownBackgroundInitializationTest
+          alarm_tests
           add_class com.ytone.longcare.platform.location.AmapContinuousRecoveryTest
           add_class com.ytone.longcare.core.ui.permission.BackgroundSettingsDialogTest ;;
         app/src/*/com/ytone/longcare/features/sales/*)
@@ -148,5 +153,6 @@ fi
 echo "run_build=$run_build"
 echo "run_instrumentation=$run_instrumentation"
 echo "smoke_test_classes=$(IFS=,; echo "${classes[*]}")"
+echo "alarm_test_class=$alarm_class"
 echo "data_test_classes=$data_classes"
 echo "photoupload_test_classes=$photo_classes"

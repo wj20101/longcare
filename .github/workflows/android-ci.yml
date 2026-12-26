@@ -24,6 +24,7 @@ jobs:
       run_build: ${{ steps.select.outputs.run_build }}
       run_instrumentation: ${{ steps.select.outputs.run_instrumentation }}
       smoke_test_classes: ${{ steps.select.outputs.smoke_test_classes }}
+      alarm_test_class: ${{ steps.select.outputs.alarm_test_class }}
       data_test_classes: ${{ steps.select.outputs.data_test_classes }}
       photoupload_test_classes: ${{ steps.select.outputs.photoupload_test_classes }}
     steps:
@@ -86,12 +87,18 @@ jobs:
   instrumentation-smoke:
     needs: [select-checks, verify-build]
     if: needs.select-checks.outputs.run_instrumentation == 'true'
+    name: instrumentation-${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.select-checks.outputs.alarm_test_class && '["smoke","alarms"]' || '["smoke"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      SMOKE_TEST_CLASSES: ${{ needs.select-checks.outputs.smoke_test_classes }}
-      SMOKE_DATA_TEST_CLASSES: ${{ needs.select-checks.outputs.data_test_classes }}
-      SMOKE_PHOTOUPLOAD_TEST_CLASSES: ${{ needs.select-checks.outputs.photoupload_test_classes }}
+      SMOKE_TEST_CLASSES: ${{ matrix.suite == 'alarms' && needs.select-checks.outputs.alarm_test_class || needs.select-checks.outputs.smoke_test_classes }}
+      SMOKE_DATA_TEST_CLASSES: ${{ matrix.suite == 'smoke' && needs.select-checks.outputs.data_test_classes || '' }}
+      SMOKE_PHOTOUPLOAD_TEST_CLASSES: ${{ matrix.suite == 'smoke' && needs.select-checks.outputs.photoupload_test_classes || '' }}
+      SMOKE_LOGCAT_MAX_LINES: ${{ matrix.suite == 'alarms' && '20000' || '400' }}
       SMOKE_REQUIRE_ALL_TESTS: 'true'
       SMOKE_POST_BOOT_STABILIZATION_SECS: 30
     steps:
@@ -111,7 +118,7 @@ jobs:
       - name: Run selected instrumentation smoke tests
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          SMOKE_RUN_REAL_ALARMS: 'true'
+          SMOKE_RUN_REAL_ALARMS: ${{ matrix.suite == 'alarms' }}
         with:
           api-level: 36
           target: google_apis
@@ -126,7 +133,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: instrumentation-smoke-reports
+          name: instrumentation-${{ matrix.suite }}-reports
           path: app/build/reports/androidTests/smoke/**
           if-no-files-found: warn
           retention-days: 7

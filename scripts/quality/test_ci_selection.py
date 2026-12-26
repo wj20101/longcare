@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+ALARM = "com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownBackgroundInitializationTest"
 
 
 class SelectionTest(unittest.TestCase):
@@ -61,7 +62,12 @@ class SelectionTest(unittest.TestCase):
                 package = next(line.split()[1] for line in path.read_text().splitlines()
                                if line.startswith("package "))
                 expected.append(f"{package}.{path.stem}")
-            self.assertCountEqual(expected, full[key].split(","), module)
+            selected = full[key].split(",")
+            if module == "app":
+                self.assertEqual(ALARM, full["alarm_test_class"])
+                self.assertNotIn(ALARM, selected)
+                selected.append(full["alarm_test_class"])
+            self.assertCountEqual(expected, selected, module)
 
     def test_offline_changes_select_their_regressions_independently(self):
         main = "app/src/main/kotlin/com/ytone/longcare/"
@@ -85,6 +91,7 @@ class SelectionTest(unittest.TestCase):
                 result = self.select(path)
                 self.assertEqual("true", result["run_instrumentation"])
                 self.assertIn(expected, result[key])
+                self.assertEqual("", result["alarm_test_class"])
                 for other in {"data_test_classes", "photoupload_test_classes"} - {key}:
                     self.assertEqual("", result[other])
 
@@ -103,7 +110,7 @@ class SelectionTest(unittest.TestCase):
                 self.assertIn("MainActivitySmokeTest", result["smoke_test_classes"])
                 self.assertIn("CountdownAlarmPermissionFallbackIntegrationTest", result["smoke_test_classes"])
                 self.assertIn("AlarmRingtonePlaybackIntegrationTest", result["smoke_test_classes"])
-                self.assertIn("ServiceCountdownBackgroundInitializationTest", result["smoke_test_classes"])
+                self.assertEqual(ALARM, result["alarm_test_class"])
                 self.assertNotIn("ExampleInstrumentedTest", result["smoke_test_classes"])
                 self.assertNotIn("HomeDevicePerformanceTest", result["smoke_test_classes"])
 
@@ -137,7 +144,8 @@ class SelectionTest(unittest.TestCase):
     def test_countdown_changes_include_permission_flow_regression(self):
         result = self.select("app/src/main/kotlin/com/ytone/longcare/features/countdown/manager/CountdownNotificationManager.kt")
         self.assertIn("ServiceCountdownPermissionFlowTest", result["smoke_test_classes"])
-        self.assertIn("ServiceCountdownBackgroundInitializationTest", result["smoke_test_classes"])
+        self.assertEqual(ALARM, result["alarm_test_class"])
+        self.assertNotIn(ALARM, result["smoke_test_classes"])
         self.assertIn("CountdownAlarmPermissionFallbackIntegrationTest", result["smoke_test_classes"])
         self.assertIn("AlarmRingtonePlaybackIntegrationTest", result["smoke_test_classes"])
         self.assertIn("BackgroundSettingsDialogTest", result["smoke_test_classes"])
@@ -160,7 +168,7 @@ class SelectionTest(unittest.TestCase):
     def test_alarm_activity_selects_background_and_lock_screen_delivery(self):
         result = self.select("app/src/main/kotlin/com/ytone/longcare/presentation/countdown/CountdownAlarmActivity.kt")
         self.assertEqual("true", result["run_instrumentation"])
-        self.assertIn("ServiceCountdownBackgroundInitializationTest", result["smoke_test_classes"])
+        self.assertEqual(ALARM, result["alarm_test_class"])
 
     def test_alarm_fallback_test_change_selects_its_own_class(self):
         result = self.select("app/src/androidTest/kotlin/com/ytone/longcare/features/countdown/manager/CountdownAlarmPermissionFallbackIntegrationTest.kt")
@@ -184,7 +192,7 @@ class SelectionTest(unittest.TestCase):
                 result = self.select(path)
                 self.assertEqual("true", result["run_instrumentation"])
                 self.assertIn("AlarmRingtonePlaybackIntegrationTest", result["smoke_test_classes"])
-                self.assertIn("ServiceCountdownBackgroundInitializationTest", result["smoke_test_classes"])
+                self.assertEqual(ALARM, result["alarm_test_class"])
                 self.assertNotIn("HomeDevicePerformanceTest", result["smoke_test_classes"])
 
     def test_home_changes_include_device_card_and_polling_regression(self):
