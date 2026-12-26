@@ -12,6 +12,8 @@ SMOKE_REPORT_FILE="${SMOKE_REPORT_FILE:-${SMOKE_REPORT_DIR}/instrumentation-smok
 SMOKE_TEST_CLASS="${SMOKE_TEST_CLASS:-com.ytone.longcare.smoke.MainActivitySmokeTest}"
 SMOKE_TEST_CLASSES="${SMOKE_TEST_CLASSES:-${SMOKE_TEST_CLASS}}"
 SMOKE_TEST_CLASSES_FILE="${SMOKE_TEST_CLASSES_FILE:-}"
+SMOKE_RUN_REAL_ALARMS="${SMOKE_RUN_REAL_ALARMS:-false}"
+REAL_ALARM_CLASS="com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownBackgroundInitializationTest"
 APP_ID="${APP_ID:-com.ytone.longcare}"
 TARGET_SERIAL="${ANDROID_SERIAL:-${SMOKE_DEVICE_SERIAL:-}}"
 ADB_BIN="${ADB_BIN:-}"
@@ -184,9 +186,48 @@ adb_install_with_retry() {
   return 1
 }
 
+prepare_real_alarms() {
+  local sdk
+  sdk="$(adb_cmd shell getprop ro.build.version.sdk | tr -d '\r')"
+  if [[ ! "$sdk" =~ ^[0-9]+$ ]] || (( sdk < 28 )); then
+    echo "Real alarm tests require API 28 or later (got '$sdk')." >&2
+    return 1
+  fi
+  if (( sdk >= 33 )); then
+    adb_cmd shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS
+  fi
+  if (( sdk >= 31 )); then
+    adb_cmd shell appops set --uid "$APP_ID" SCHEDULE_EXACT_ALARM allow
+  fi
+  if (( sdk >= 34 )); then
+    adb_cmd shell appops set --uid "$APP_ID" USE_FULL_SCREEN_INTENT allow
+  fi
+}
+
+verify_real_alarms() {
+  # AndroidJUnitRunner can print OK even when an assumption skipped a test.
+  # Match the mode and completion marker within the same instrumentation bundle.
+  awk '
+    { sub(/\r$/, "") }
+    /^INSTRUMENTATION_STATUS: realAlarmMode=/ { split($2, pair, "="); mode = pair[2] }
+    /^INSTRUMENTATION_STATUS: realAlarmStage=automatic_timeout_verified$/ { verified = 1 }
+    /^INSTRUMENTATION_STATUS_CODE:/ {
+      if ($2 < 0) failed = 1
+      if ($2 == 0 && verified) completed[mode]++
+      mode = ""; verified = 0
+    }
+    END { exit (failed || completed["home"] != 1 || completed["lock_screen"] != 1) }
+  ' "$1"
+}
+
 run_single_instrumentation() {
   local instrumentation="$1"
   local test_class="$2"
+  local real_alarms="${3:-false}"
+  local -a args=(-e class "$test_class")
+  if [ "$real_alarms" = true ]; then
+    args+=(-e runRealAlarm true -e initializeEmptyDevice true)
+  fi
   local attempt=1
   local output_tmp
   local logcat_file
@@ -200,7 +241,7 @@ run_single_instrumentation() {
 
     # Keep both console output and a persisted artifact for debugging.
     adb_cmd shell am instrument -w -r \
-      -e class "${test_class}" \
+      "${args[@]}" \
       "${instrumentation}" | tee -a "${SMOKE_REPORT_FILE}" | tee "${output_tmp}"
 
     if grep -q "FAILURES!!!" "${output_tmp}" ||
@@ -230,6 +271,11 @@ run_single_instrumentation() {
       return 1
     fi
 
+    if [ "$real_alarms" = true ] && ! verify_real_alarms "$output_tmp"; then
+      echo "Expected both home and lock_screen alarms to reach automatic timeout without skips." | tee -a "$SMOKE_REPORT_FILE"
+      rm -f "$output_tmp"
+      return 1
+    fi
     rm -f "${output_tmp}"
     return 0
   done
@@ -241,6 +287,7 @@ run_single_instrumentation() {
 run_instrumentation() {
   local instrumentation
   local classes_payload
+  local run_alarms_last=false
   instrumentation="$(adb_cmd shell pm list instrumentation | tr -d '\r' | grep "${APP_ID}" | head -n 1 | sed -E 's/^instrumentation:([^ ]+) .*/\1/')"
   if [ -z "${instrumentation}" ]; then
     echo "Unable to resolve instrumentation target for ${APP_ID}."
@@ -264,15 +311,29 @@ run_instrumentation() {
     if [ -z "${test_class}" ]; then
       continue
     fi
+    if [ "$SMOKE_RUN_REAL_ALARMS" = true ] && [ "$test_class" = "$REAL_ALARM_CLASS" ]; then
+      run_alarms_last=true
+      continue
+    fi
     echo "Running class: ${test_class}"
     run_single_instrumentation "${instrumentation}" "${test_class}"
   done
+
+  # Grant reminder access only after the permission and fallback tests have run.
+  if [ "$run_alarms_last" = true ]; then
+    prepare_real_alarms
+    run_single_instrumentation "$instrumentation" "$REAL_ALARM_CLASS" true
+  fi
 }
 
 resolve_adb_bin
 echo "Using adb binary: ${ADB_BIN}"
 "${ADB_BIN}" start-server
 resolve_target_serial
+if [ "$SMOKE_RUN_REAL_ALARMS" = true ] && [[ ! "$TARGET_SERIAL" =~ ^emulator-[0-9]+$ ]]; then
+  echo "Real alarm smoke tests require a disposable emulator." >&2
+  exit 1
+fi
 if [ -n "${TARGET_SERIAL}" ]; then
   echo "Using adb target serial: ${TARGET_SERIAL}"
   adb_cmd wait-for-device

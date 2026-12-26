@@ -70,9 +70,11 @@ bash scripts/quality/verify_validation_app_isolation.sh .
 
 订单照片跨进程回归使用独立的 Core Data 测试包和本机 HTTP 服务。在专用模拟器上安装 `:core:data:assembleDebugAndroidTest` 的产物后，运行 `python3 scripts/quality/verify_photo_process_recovery.py --device emulator-5554 --output build/photo-process-recovery`（替换为实际模拟器序列号）。脚本终止测试包进程，再从新进程验证 JPEG 恢复、待补拍、原图保留和两个业务端点的实际 POST 次数。该测试只使用本地测试订单。
 
-机型设置往返可单独执行 `DeviceCompatibilitySettingsNavigationTest`：从真实弹窗打开系统设置，通过系统返回验证刷新，不修改开关；不支持的厂商项会跳过。`ServiceCountdownRealSettingsTest` 仅供 API 34+ 模拟器显式验证，须传 `-e runRealSettings true` 并逐方法执行，预先满足实际定位、通知及提醒渠道条件，分别准备精确闹钟或全屏提醒缺失状态。外部执行器必须先备份 package/UID app-op，并在 finally 中恢复；精确闹钟撤权可能结束应用进程，不能在尚未退出的 instrumentation 内恢复。普通 CI 冒烟不启用这类会修改系统特殊授权的测试。
+机型设置往返可单独执行 `DeviceCompatibilitySettingsNavigationTest`：从真实弹窗打开系统设置，通过系统返回验证刷新，不修改开关；不支持的厂商项会跳过。`ServiceCountdownRealSettingsTest` 仅供 API 34+ 模拟器显式验证，须传 `-e runRealSettings true` 并逐方法执行，预先满足实际定位、通知及提醒渠道条件，分别准备精确闹钟或全屏提醒缺失状态。外部执行器必须先备份 package/UID app-op，并在 finally 中恢复；精确闹钟撤权可能结束应用进程，不能在尚未退出的 instrumentation 内恢复。普通 CI 不运行该设置页测试。
 
-`ServiceCountdownBackgroundInitializationTest` 默认使用隔离仓库和记录型 Gateway 验证首次排程与生命周期，不提交护理接口。两个真实闹钟用例须显式传 `-e runRealAlarm true`；空白设备还须传 `-e initializeEmptyDevice true`，只建立并清理本地测试会话，不调用登录接口。测试拒绝覆盖现有排程、提醒或定位恢复记录，验证真实响铃、锁屏自动弹页、约 30 秒停声及通知保留；需可用提醒权限和非静音闹钟音量。安全锁屏恢复时可能需人工解锁，不更改用户 PIN、系统权限或省电策略。
+`ServiceCountdownBackgroundInitializationTest` 在服务、倒计时、闹钟页面、定位相关改动及全量设备冒烟时运行。Android CI 在一次性模拟器上设置 `SMOKE_RUN_REAL_ALARMS=true`，将该类排在其他测试之后，再授予通知、精确闹钟和全屏提醒权限。测试使用临时离线会话，不调用登录或护理接口。退到桌面和锁屏两个场景均须实际响铃，约 30 秒后自动停声并保留可操作通知。锁屏时还须自动打开原订单的提醒页。执行器分别核验两个场景的 `automatic_timeout_verified` 状态，跳过或缺少任一场景均阻断 CI。原始输出保存在 `instrumentation-smoke-reports` 中。
+
+本地默认只检查首次排程与生命周期。单独验证真实闹钟时，向 instrumentation 传 `-e runRealAlarm true`，空白设备还需 `-e initializeEmptyDevice true`。测试拒绝覆盖现有排程、提醒或定位恢复记录，需要可用的提醒权限和非静音闹钟音量。安全锁屏恢复时可能需人工解锁。CI 的自动授权仅用于专用模拟器，不能代替厂商真机的外放及锁屏验收。
 
 工作流守卫执行 `test_*.py`：覆盖选择器、KVM、PR 并发、门禁调用、签名/产物、版本推送时机及存储保护。测试通过本地 Git 与工具替身执行，不发布版本或删除远端数据；步骤标题和固定时长不再作为主要约束。
 

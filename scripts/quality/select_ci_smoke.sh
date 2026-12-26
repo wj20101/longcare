@@ -74,6 +74,9 @@ else
         core/common/src/*/com/ytone/longcare/common/utils/DeviceCompatibilityHelper*|core/common/src/main/res/*|core/ui/src/main/*/com/ytone/longcare/core/ui/permission/*|core/ui/src/main/res/*|app/src/main/*/com/ytone/longcare/features/selectservice/*|app/src/androidTest/*/com/ytone/longcare/core/ui/permission/*)
           run_instrumentation=true
           add_class com.ytone.longcare.core.ui.permission.BackgroundSettingsDialogTest ;;
+        app/src/main/*/com/ytone/longcare/presentation/countdown/*|app/src/androidTest/*/com/ytone/longcare/presentation/countdown/*)
+          run_instrumentation=true
+          add_class com.ytone.longcare.features.servicecountdown.ui.ServiceCountdownBackgroundInitializationTest ;;
         app/src/main/*/com/ytone/longcare/features/service/*|app/src/main/*/com/ytone/longcare/features/servicecountdown/*|app/src/main/*/com/ytone/longcare/features/countdown/*|feature/servicecountdown/*|feature/location/*|app/src/androidTest/*/com/ytone/longcare/features/service/*|app/src/androidTest/*/com/ytone/longcare/features/servicecountdown/*|app/src/androidTest/*/com/ytone/longcare/features/countdown/*)
           run_instrumentation=true
           add_class com.ytone.longcare.features.service.ServiceTimeNotificationIntegrationTest

@@ -101,6 +101,8 @@ jobs:
         run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -Pbaseline.enableX86_64=true
       - name: Run selected instrumentation smoke tests
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SMOKE_RUN_REAL_ALARMS: 'true'
         with:
           api-level: 36
           target: google_apis
