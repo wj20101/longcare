@@ -45,6 +45,49 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual("false", result["run_build"])
         self.assertEqual("false", result["run_instrumentation"])
 
+    def test_full_smoke_selects_offline_classes_in_their_own_apks(self):
+        manual = {
+            "CameraCaptureLifecycleDeviceTest", "DeviceCompatibilitySettingsNavigationTest",
+            "HomeDeviceLiveIntegrationTest", "HomeDevicePerformanceTest", "SalesEvaluationLiveResultTest",
+            "ServiceCountdownRealSettingsTest", "OrderPhotoProcessRecoveryTest",
+        }
+        full = self.select(GITHUB_EVENT_NAME="workflow_dispatch")
+        for module, key in (("app", "smoke_test_classes"), ("core/data", "data_test_classes"),
+                            ("feature/photoupload", "photoupload_test_classes")):
+            expected = []
+            for path in (ROOT / module / "src/androidTest").rglob("*Test.kt"):
+                if path.stem in manual:
+                    continue
+                package = next(line.split()[1] for line in path.read_text().splitlines()
+                               if line.startswith("package "))
+                expected.append(f"{package}.{path.stem}")
+            self.assertCountEqual(expected, full[key].split(","), module)
+
+    def test_offline_changes_select_their_regressions_independently(self):
+        main = "app/src/main/kotlin/com/ytone/longcare/"
+        for path, key, expected in (
+            (main + "features/login/ui/LoginScreen.kt", "smoke_test_classes", "LoginScreenAgreementDialogTest"),
+            (main + "features/sales/SalesDesignComponents.kt", "smoke_test_classes", "SalesLargeFontLayoutTest"),
+            (main + "features/maindashboard/ui/Header.kt", "smoke_test_classes", "TopHeaderAdaptationTest"),
+            (main + "features/nursing/vm/NursingViewModel.kt", "smoke_test_classes", "NursingDateDeviceTest"),
+            (main + "features/profile/ui/ProfileScreen.kt", "smoke_test_classes", "ProfileScreenComponentsAdaptationTest"),
+            (main + "features/servicecomplete/ui/Screen.kt", "smoke_test_classes", "ServiceCompleteReturnDeviceTest"),
+            (main + "features/webview/ui/WebViewScreen.kt", "smoke_test_classes", "WebViewTerminationTest"),
+            ("core/ui/src/main/kotlin/com/ytone/longcare/core/ui/image/PhotoPreviewDialog.kt",
+             "smoke_test_classes", "PhotoPreviewDialogTest"),
+            ("app/schemas/db/8.json", "data_test_classes", "LongCareDatabaseMigrationTest"),
+            ("core/data/src/main/kotlin/com/ytone/longcare/data/database/dao/OrderDao.kt",
+             "data_test_classes", "LongCareDatabaseLifecycleTest"),
+            ("feature/photoupload/src/main/Overlay.kt", "photoupload_test_classes", "CameraWatermarkOverlayTest"),
+        ):
+            with self.subTest(path=path):
+                self.base = self.git("rev-parse", "HEAD").strip()
+                result = self.select(path)
+                self.assertEqual("true", result["run_instrumentation"])
+                self.assertIn(expected, result[key])
+                for other in {"data_test_classes", "photoupload_test_classes"} - {key}:
+                    self.assertEqual("", result[other])
+
     def test_business_logic_builds_without_device(self):
         result = self.select("core/data/src/main/Repository.kt")
         self.assertEqual("true", result["run_build"])

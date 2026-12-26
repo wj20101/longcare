@@ -24,6 +24,8 @@ jobs:
       run_build: ${{ steps.select.outputs.run_build }}
       run_instrumentation: ${{ steps.select.outputs.run_instrumentation }}
       smoke_test_classes: ${{ steps.select.outputs.smoke_test_classes }}
+      data_test_classes: ${{ steps.select.outputs.data_test_classes }}
+      photoupload_test_classes: ${{ steps.select.outputs.photoupload_test_classes }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -88,6 +90,9 @@ jobs:
     timeout-minutes: 45
     env:
       SMOKE_TEST_CLASSES: ${{ needs.select-checks.outputs.smoke_test_classes }}
+      SMOKE_DATA_TEST_CLASSES: ${{ needs.select-checks.outputs.data_test_classes }}
+      SMOKE_PHOTOUPLOAD_TEST_CLASSES: ${{ needs.select-checks.outputs.photoupload_test_classes }}
+      SMOKE_REQUIRE_ALL_TESTS: 'true'
       SMOKE_POST_BOOT_STABILIZATION_SECS: 30
     steps:
       - uses: actions/checkout@v7
@@ -98,7 +103,11 @@ jobs:
       - name: Enable KVM acceleration
         run: bash scripts/quality/enable_kvm.sh
       - name: Build app and instrumentation APKs
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -Pbaseline.enableX86_64=true
+        run: |
+          tasks=(:app:assembleDebug :app:assembleDebugAndroidTest)
+          if [[ -n "$SMOKE_DATA_TEST_CLASSES" ]]; then tasks+=(:core:data:assembleDebugAndroidTest); fi
+          if [[ -n "$SMOKE_PHOTOUPLOAD_TEST_CLASSES" ]]; then tasks+=(:feature:photoupload:assembleDebugAndroidTest); fi
+          ./gradlew --no-daemon "${tasks[@]}" -Pbaseline.enableX86_64=true
       - name: Run selected instrumentation smoke tests
         uses: reactivecircus/android-emulator-runner@v2
         env:
