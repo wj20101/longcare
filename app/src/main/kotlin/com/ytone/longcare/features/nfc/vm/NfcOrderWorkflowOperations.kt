@@ -69,13 +69,7 @@ internal suspend fun performStartOrderWorkflow(
 
 internal suspend fun performEndOrderWorkflow(
     orderRepository: OrderRepository,
-    orderKey: OrderKey,
-    nfcDeviceId: String,
-    projectIdList: List<Int>,
-    beginImgList: List<String>,
-    endImageList: List<String>,
-    centerImgList: List<String>,
-    endType: Int,
+    params: EndOrderParams,
     uiState: MutableStateFlow<NfcSignInUiState>,
     onPrecheckFinished: () -> Unit,
     onCheckSuccess: suspend () -> Unit,
@@ -83,18 +77,8 @@ internal suspend fun performEndOrderWorkflow(
     diagnostics: EndOrderDiagnostics,
 ) {
     uiState.value = NfcSignInUiState.Loading(NfcLoadingReason.CHECKING_INFORMATION)
-    val endOrderParams = createEndOrderParams(
-        orderKey = orderKey,
-        nfcDeviceId = nfcDeviceId,
-        projectIdList = projectIdList,
-        beginImgList = beginImgList,
-        endImageList = endImageList,
-        centerImgList = centerImgList,
-        endType = endType
-    )
-
     val checkResult = diagnostics.measure("check") {
-        orderRepository.checkEndOrder(orderId = orderKey.orderId, projectIdList = projectIdList)
+        orderRepository.checkEndOrder(orderId = params.orderKey.orderId, projectIdList = params.porjectIdList)
     }
     currentCoroutineContext().ensureActive()
     onPrecheckFinished()
@@ -116,7 +100,7 @@ internal suspend fun performEndOrderWorkflow(
             )
             applyCheckEndOrderFailure(
                 failure = checkResult,
-                endOrderParams = endOrderParams,
+                endOrderParams = params,
                 uiState = uiState,
             )
         }

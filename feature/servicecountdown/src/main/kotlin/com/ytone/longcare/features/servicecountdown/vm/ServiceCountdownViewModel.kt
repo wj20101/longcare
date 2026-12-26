@@ -8,8 +8,6 @@ import com.ytone.longcare.domain.time.ServiceTimeProvider
 import com.ytone.longcare.domain.repository.OrderImageRepository
 import com.ytone.longcare.features.servicecountdown.domain.ServiceCountdownSystemGateway
 import com.ytone.longcare.features.servicecountdown.model.ServiceCountdownState
-import com.ytone.longcare.model.ImageTask
-import com.ytone.longcare.model.ImageTaskType
 import com.ytone.longcare.model.OrderKey
 import com.ytone.longcare.model.ServiceOrderStateModel
 import com.ytone.longcare.model.ServiceProjectM
@@ -30,7 +28,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ServiceCountdownViewModel @Inject constructor(
     private val unifiedOrderRepository: OrderDetailRepository,
-    private val imageRepository: OrderImageRepository,
+    imageRepository: OrderImageRepository,
     private val serviceOrderLifecycle: ServiceOrderLifecycle,
     private val systemGateway: ServiceCountdownSystemGateway,
     private val timeProvider: ServiceTimeProvider,
@@ -40,17 +38,13 @@ class ServiceCountdownViewModel @Inject constructor(
     private var synchronizationRequest: Pair<OrderKey, List<Int>>? = null
     private var synchronization: Deferred<Boolean>? = null
 
+    private val imageDelegate = ServiceCountdownImageDelegate(imageRepository)
     private val stateHolder = ServiceCountdownStateHolder()
     private val timerDelegate = ServiceCountdownTimerDelegate(
         stateHolder = stateHolder,
         orderDetailRepository = unifiedOrderRepository,
         viewModelScope = viewModelScope,
         timeProvider = timeProvider,
-    )
-    private val imageDelegate = ServiceCountdownImageDelegate(
-        stateHolder = stateHolder,
-        imageRepository = imageRepository,
-        viewModelScope = viewModelScope
     )
     private val orderStatePollingDelegate = ServiceCountdownOrderStatePollingDelegate(
         stateHolder = stateHolder,
@@ -60,7 +54,7 @@ class ServiceCountdownViewModel @Inject constructor(
 
     val countdownState: StateFlow<ServiceCountdownState> = stateHolder.countdownState.asStateFlow()
     val formattedTime: StateFlow<String> = stateHolder.formattedTime.asStateFlow()
-    val uploadedImages: StateFlow<Map<ImageTaskType, List<ImageTask>>> = stateHolder.uploadedImages.asStateFlow()
+
     val orderStateError: StateFlow<ServiceOrderStateModel?> = stateHolder.orderStateError.asStateFlow()
 
     /** 排程由 VM 持有；页面暂停不取消已确认服务的首次排程。 */
@@ -129,8 +123,7 @@ class ServiceCountdownViewModel @Inject constructor(
     fun stopOrderStatePolling() = orderStatePollingDelegate.stopOrderStatePolling()
     fun clearOrderStateError() = orderStatePollingDelegate.clearOrderStateError()
 
-    suspend fun validatePhotosUploaded(orderKey: OrderKey): Boolean = imageDelegate.validatePhotosUploaded(orderKey)
-    fun loadUploadedImagesFromRepository(orderKey: OrderKey) = imageDelegate.loadUploadedImagesFromRepository(orderKey)
+    suspend fun checkoutAccountIfReady(order: OrderKey) = imageDelegate.checkoutAccountIfReady(order)
 
     private fun calculateServiceInfo(
         projectList: List<ServiceProjectM>,

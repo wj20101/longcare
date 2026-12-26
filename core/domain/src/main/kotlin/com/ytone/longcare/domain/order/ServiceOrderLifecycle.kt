@@ -20,5 +20,5 @@ interface ServiceOrderLifecycle {
     fun onOrderStarted(orderId: Long)
 
     /** Called only after the end-order API succeeds, before UI/resource cleanup. */
-    fun onOrderEnded(orderId: Long)
+    fun onOrderEnded(orderId: Long, expectedOwner: String? = null)
 }

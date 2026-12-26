@@ -1,10 +1,15 @@
 package com.ytone.longcare.features.identification.ui
 
+import kotlinx.coroutines.flow.first
+import com.ytone.longcare.features.identification.vm.IdentificationState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import android.content.Context
 import android.widget.Toast
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.core.net.toUri
 import com.ytone.longcare.features.identification.api.IdentificationActions
 import com.ytone.longcare.features.identification.vm.FaceVerificationState
 import com.ytone.longcare.features.identification.vm.IdentificationUiAction
@@ -21,18 +26,28 @@ internal fun IdentificationScreenEffects(
     orderKey: OrderKey,
     sharedOrderDetailViewModel: SharedOrderDetailViewModel,
     identificationViewModel: IdentificationViewModel,
-    capturedImageUri: String?,
     faceImagePath: String?,
     faceVerificationState: FaceVerificationState,
     currentVerificationType: VerificationType?,
-    photoUploadState: PhotoUploadState,
     pendingUiActions: List<IdentificationUiAction>,
     context: Context,
 ) {
-    LaunchedEffect(capturedImageUri) {
-        capturedImageUri?.let { uriString ->
-            identificationViewModel.processElderPhoto(uriString.toUri(), orderKey)
-            actions.clearCapturedImageUri()
+    val currentActions = rememberUpdatedState(actions)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(orderKey, identificationViewModel, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            identificationViewModel.identificationState.first { it != IdentificationState.INITIAL }
+            identificationViewModel.resumeElderPhoto(orderKey)
+            identificationViewModel.photoUploadState.collect { state ->
+                when (state) {
+                    is PhotoUploadState.Success -> if (state.order == orderKey &&
+                        identificationViewModel.canNavigateWithPhoto(state) &&
+                        currentActions.value.onNavigateToSelectService(orderKey)
+                    ) identificationViewModel.acknowledgePhotoNavigation(state)
+                    is PhotoUploadState.Error -> identificationViewModel.resetPhotoUploadState()
+                    else -> Unit
+                }
+            }
         }
     }
 
@@ -98,21 +113,6 @@ internal fun IdentificationScreenEffects(
         faceImagePath?.let { imagePath ->
             identificationViewModel.handleFaceCaptureResult(imagePath)
             actions.clearFaceImagePath()
-        }
-    }
-
-    LaunchedEffect(photoUploadState) {
-        when (photoUploadState) {
-            is PhotoUploadState.Success -> {
-                actions.onNavigateToSelectService(orderKey)
-                identificationViewModel.resetPhotoUploadState()
-            }
-
-            is PhotoUploadState.Error -> {
-                identificationViewModel.resetPhotoUploadState()
-            }
-
-            else -> {}
         }
     }
 }

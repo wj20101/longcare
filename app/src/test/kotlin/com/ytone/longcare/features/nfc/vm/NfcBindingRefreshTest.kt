@@ -1,5 +1,7 @@
 package com.ytone.longcare.features.nfc.vm
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import android.os.SystemClock
 import com.ytone.longcare.common.event.*
 import com.ytone.longcare.common.text.ResourceTextResolver
@@ -35,7 +37,7 @@ class NfcBindingRefreshTest {
     private var server = unbound
     private var locationCalls = 0
     private val orderDelegate = NfcOrderWorkflowDelegate(facade, text, mockk(relaxed = true), orders,
-        details, nfcTestImageRepository(), mockk(relaxed = true), state, messages)
+        details, readyCheckouts(), mockk(relaxed = true), state, messages, CoroutineScope(Dispatchers.Unconfined))
 
     @Before fun setup() {
         mockkStatic(SystemClock::class)

@@ -61,13 +61,13 @@ class ApiServiceResultContractTest {
     }
 
     @Test
-    fun `version check is the only endpoint that accepts empty response data`() {
+    fun `only version check and elder photo binding accept an empty business payload`() {
         val annotatedMethods =
             LongCareApiService::class.java.declaredMethods.filter { method ->
                 method.getAnnotation(AllowEmptyData::class.java) != null
             }
 
-        assertEquals(listOf("checkVersion"), annotatedMethods.map(Method::getName))
+        assertEquals(listOf("checkVersion", "upUserStartImg"), annotatedMethods.map(Method::getName).sorted())
     }
 
     @Test

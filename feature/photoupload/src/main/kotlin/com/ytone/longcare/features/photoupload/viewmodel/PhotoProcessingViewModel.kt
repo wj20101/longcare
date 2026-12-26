@@ -1,185 +1,179 @@
 package com.ytone.longcare.features.photoupload.viewmodel
 
-import android.net.Uri
-import com.ytone.longcare.common.image.UnifiedImagePipeline
-import com.ytone.longcare.common.text.ResourceTextResolver
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.ytone.longcare.common.text.ResourceTextResolver
 import com.ytone.longcare.domain.repository.OrderDetailRepository
 import com.ytone.longcare.domain.repository.OrderImageRepository
+import com.ytone.longcare.domain.repository.OrderPhotoStore
 import com.ytone.longcare.domain.repository.UserSessionRepository
 import com.ytone.longcare.domain.system.ServicePhotoConfigProvider
 import com.ytone.longcare.model.ImageTask
 import com.ytone.longcare.model.ImageTaskStatus
 import com.ytone.longcare.model.ImageTaskType
+import com.ytone.longcare.model.ImageType
+import com.ytone.longcare.model.ImageUploadStatus
+import com.ytone.longcare.model.OrderCameraRequest
+import com.ytone.longcare.model.OrderImageEntity
 import com.ytone.longcare.model.OrderKey
+import com.ytone.longcare.model.OrderPhotoTarget
 import com.ytone.longcare.model.WatermarkData
-import com.ytone.longcare.features.photoupload.upload.PhotoCloudUploader
+import com.ytone.longcare.model.photoOwner
+import com.ytone.longcare.model.result.ApiResult
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
-/**
- * 图片处理ViewModel
- * 负责管理图片处理队列、状态更新和与UI的交互
- */
 @HiltViewModel
 class PhotoProcessingViewModel @Inject constructor(
-    private val photoCloudUploader: PhotoCloudUploader,
-    private val imagePipeline: UnifiedImagePipeline,
-    private val userSessionRepository: UserSessionRepository,
-    private val unifiedOrderRepository: OrderDetailRepository,
-    private val imageRepository: OrderImageRepository,
-    private val servicePhotoConfigProvider: ServicePhotoConfigProvider,
+    private val sessions: UserSessionRepository,
+    private val orders: OrderDetailRepository,
+    private val images: OrderImageRepository,
+    private val photos: OrderPhotoStore,
+    config: ServicePhotoConfigProvider,
     textResolver: ResourceTextResolver,
+    private val savedState: SavedStateHandle,
 ) : ViewModel() {
-
-    private val userMessages = textResolver.photoUploadMessages()
-
-    private val taskQueueDelegate = PhotoTaskQueueDelegate(
-        scope = viewModelScope,
-        imageRepository = imageRepository,
-        imagePipeline = imagePipeline,
-        userMessages = userMessages,
-    )
-
-    private val uploadDelegate = PhotoUploadDelegate(
-        photoCloudUploader = photoCloudUploader,
-        userSessionRepository = userSessionRepository,
-        orderDetailRepository = unifiedOrderRepository,
-        taskQueueDelegate = taskQueueDelegate,
-        userMessages = userMessages,
-    )
-
-    val currentOrderKey: StateFlow<OrderKey?> = taskQueueDelegate.currentOrderKey.asStateFlow()
-    val imageTasks: StateFlow<List<ImageTask>> = taskQueueDelegate.imageTasks.asStateFlow()
-    val isProcessing: StateFlow<Boolean> = taskQueueDelegate.isProcessing.asStateFlow()
-    val isUploading: StateFlow<Boolean> = uploadDelegate.isUploading.asStateFlow()
-    val currentTaskType: StateFlow<ImageTaskType?> = taskQueueDelegate.currentTaskType.asStateFlow()
-
-    private val _photoLimitState = MutableStateFlow(ServicePhotoLimitState())
-    val photoLimitState: StateFlow<ServicePhotoLimitState> = _photoLimitState.asStateFlow()
-
-    private val eventChannel = Channel<PhotoProcessingEvent>(capacity = Channel.BUFFERED)
-    val events = eventChannel.receiveAsFlow()
+    private val messages = textResolver.photoUploadMessages()
+    private val _imageTasks = MutableStateFlow<List<ImageTask>>(emptyList())
+    val imageTasks = _imageTasks.asStateFlow()
+    private val _isUploading = MutableStateFlow(false)
+    val isUploading = _isUploading.asStateFlow()
+    val currentTaskType = savedState.getStateFlow<ImageTaskType?>("captureTaskType", null)
+    private val _photoLimit = MutableStateFlow(ServicePhotoLimitState())
+    val photoLimitState = _photoLimit.asStateFlow()
+    private val errors = Channel<String>(Channel.BUFFERED)
+    val events = errors.receiveAsFlow()
+    private val confirm = Mutex()
+    private var order: OrderKey? = null
+    private var observation: Job? = null
 
     init {
         viewModelScope.launch {
-            val configuredMax = try {
-                servicePhotoConfigProvider.getMaxServicePhotoCount()
+            val max = try {
+                config.getMaxServicePhotoCount()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 0
             }
-            _photoLimitState.value = ServicePhotoLimitState(
-                isLoaded = true,
-                maxPhotosPerCategory = ServicePhotoLimitPolicy.normalize(configuredMax),
-            )
+            _photoLimit.value = ServicePhotoLimitState(true, ServicePhotoLimitPolicy.normalize(max))
         }
-    }
-
-    fun setCurrentTaskType(taskType: ImageTaskType) {
-        taskQueueDelegate.setCurrentTaskType(taskType)
     }
 
     fun setOrderKey(orderKey: OrderKey) {
-        taskQueueDelegate.setOrderKey(orderKey)
+        if (order == orderKey && observation?.isActive == true) return
+        observation?.cancel()
+        order = orderKey
+        _imageTasks.value = emptyList()
+        observation = viewModelScope.launch {
+            images.observeImagesByOrderId(orderKey)
+                .catch { errors.send(messages.imageProcessingFailed) }
+                .collect { rows -> _imageTasks.value = rows.mapNotNull { it.toTask() } }
+        }
     }
 
-    fun addImageToProcess(uri: Uri, taskType: ImageTaskType, address: String, orderKey: OrderKey? = null) {
-        addImagesToProcess(listOf(uri), taskType, address, orderKey)
+    fun setCurrentTaskType(type: ImageTaskType, retakeId: String? = null) {
+        savedState["captureTaskType"] = type
+        savedState["retakeCaptureId"] = retakeId
     }
 
-    fun addImagesToProcess(uris: List<Uri>, taskType: ImageTaskType, address: String, orderKey: OrderKey? = null) {
+    fun canAddPhoto(type: ImageTaskType): Boolean = photoLimitState.value.let {
+        it.isLoaded && ServicePhotoLimitPolicy.canAdd(imageTasks.value.count { photo ->
+            photo.taskType == type && photo.retakeCaptureId == null
+        }, it.maxPhotosPerCategory)
+    }
+
+    suspend fun cameraRequest(type: ImageTaskType, order: OrderKey): OrderCameraRequest? {
+        val session = sessions.sessionSnapshot.value
+        val user = session.user ?: return null
+        val detail = orders.getCachedOrderInfo(order) ?: (orders.getOrderInfo(order) as? ApiResult.Success)?.data ?: return null
+        if (session.generation != sessions.sessionSnapshot.value.generation) return null
+        val (title, imageType) = when (type) {
+            ImageTaskType.BEFORE_CARE -> messages.beforeService to ImageType.BEFORE_CARE
+            ImageTaskType.CENTER_CARE -> messages.duringService to ImageType.CENTER_CARE
+            ImageTaskType.AFTER_CARE -> messages.afterService to ImageType.AFTER_CARE
+        }
+        val watermark = WatermarkData(title, detail.userInfo?.name ?: messages.unknownElder, user.userName,
+            detail.userInfo?.address.orEmpty())
+        val target = OrderPhotoTarget(order, imageType, user.photoOwner())
+        val retakeId = savedState.get<String>("retakeCaptureId")
+        return OrderCameraRequest(watermark, if (retakeId == null) target else target.copy(captureId = retakeId))
+    }
+
+    fun removeTask(id: String) = editPhoto { images.deleteImage(requireNotNull(order), id.toLong()) }
+
+    fun retryTask(id: String) = editPhoto {
+        val row = images.getImagesByOrderId(requireNotNull(order)).first { it.id.toString() == id }
+        photos.upload(row)
+    }
+
+    private fun editPhoto(action: suspend () -> Unit) {
         viewModelScope.launch {
-            val limitState = photoLimitState.first { it.isLoaded }
-            val result = try {
-                taskQueueDelegate.addImagesToProcess(
-                    uris = uris,
-                    taskType = taskType,
-                    address = address,
-                    orderKey = orderKey,
-                    maxPhotosPerCategory = limitState.maxPhotosPerCategory,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                eventChannel.send(PhotoProcessingEvent.PhotoProcessingFailed(userMessages.imageProcessingFailed))
-                return@launch
-            }
-            val maxCount = limitState.maxPhotosPerCategory
-            if (result.rejectedCount > 0 && maxCount != null) {
-                eventChannel.send(PhotoProcessingEvent.PhotoLimitReached(maxCount))
+                errors.send(messages.imageProcessingFailed)
             }
         }
     }
 
-    fun canAddPhoto(taskType: ImageTaskType): Boolean {
-        val limitState = photoLimitState.value
-        return limitState.isLoaded && ServicePhotoLimitPolicy.canAdd(
-            currentCount = taskQueueDelegate.getTasksByType(taskType).size,
-            maxCount = limitState.maxPhotosPerCategory,
-        )
+    suspend fun uploadSuccessfulImagesToCloud(): Result<Unit> = confirm.withLock {
+        _isUploading.value = true
+        try {
+            val key = requireNotNull(order)
+            val session = sessions.sessionSnapshot.value
+            check(session.user != null)
+            suspend fun snapshot(): List<OrderImageEntity> {
+                val rows = images.getImagesByOrderId(key)
+                if (order != key || sessions.sessionSnapshot.value.generation != session.generation) {
+                    throw CancellationException("Photo order or account changed")
+                }
+                check(rows.isNotEmpty() && rows.none { it.localFailure() }) { messages.imageProcessingFailed }
+                return rows
+            }
+            var rows = snapshot()
+            while (rows.any { !it.uploaded() }) {
+                rows.filterNot { it.uploaded() }.forEach { photos.upload(it) }
+                rows = snapshot()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            _isUploading.value = false
+        }
     }
+}
 
-    suspend fun generateWatermarkData(taskType: ImageTaskType, address: String, orderId: Long? = null): WatermarkData {
-        return uploadDelegate.generateWatermarkData(taskType, address, orderId)
+private fun OrderImageEntity.uploaded() = uploadStatus == ImageUploadStatus.SUCCESS.value && !cloudKey.isNullOrBlank()
+
+private fun OrderImageEntity.localFailure() = needsRetake || uploadStatus == ImageUploadStatus.FAILED.value ||
+    uploadStatus == ImageUploadStatus.CANCELLED.value
+
+private fun OrderImageEntity.toTask(): ImageTask? {
+    val type = when (getImageTypeEnum()) {
+        ImageType.CUSTOMER, ImageType.BEFORE_CARE -> ImageTaskType.BEFORE_CARE
+        ImageType.CENTER_CARE -> ImageTaskType.CENTER_CARE
+        ImageType.AFTER_CARE -> ImageTaskType.AFTER_CARE
+        ImageType.ELDER_VERIFICATION -> return null
     }
-
-    fun retryTask(taskId: String) {
-        taskQueueDelegate.retryTask(taskId)
-    }
-
-    fun removeTask(taskId: String) {
-        taskQueueDelegate.removeTask(taskId)
-    }
-
-    fun clearAllTasks() {
-        taskQueueDelegate.clearAllTasks()
-    }
-
-    fun getSuccessfulImageUris(): Map<ImageTaskType, List<String>> {
-        return taskQueueDelegate.getSuccessfulImageUris()
-    }
-
-    suspend fun uploadSuccessfulImagesToCloud(): Result<Map<ImageTaskType, List<String>>> {
-        return uploadDelegate.uploadSuccessfulImagesToCloud()
-    }
-
-    fun getTasksByStatus(status: ImageTaskStatus): List<ImageTask> {
-        return taskQueueDelegate.getTasksByStatus(status)
-    }
-
-    fun getTasksByType(taskType: ImageTaskType): List<ImageTask> {
-        return taskQueueDelegate.getTasksByType(taskType)
-    }
-
-    fun getBeforeCareTasks(): List<ImageTask> {
-        return taskQueueDelegate.getBeforeCareTasks()
-    }
-
-    fun getAfterCareTasks(): List<ImageTask> {
-        return taskQueueDelegate.getAfterCareTasks()
-    }
-
-    fun hasProcessingTasks(): Boolean {
-        return taskQueueDelegate.hasProcessingTasks()
-    }
-
-    fun hasFailedTasks(): Boolean {
-        return taskQueueDelegate.hasFailedTasks()
-    }
-
-    fun getTaskStats(): TaskStats {
-        return taskQueueDelegate.getTaskStats()
-    }
-
+    return ImageTask(id.toString(), localUri, type, resultUri = localUri,
+        status = if (localFailure()) ImageTaskStatus.FAILED else ImageTaskStatus.SUCCESS,
+        errorMessage = errorMessage, isUploaded = uploaded(), key = cloudKey, cloudUrl = cloudUrl,
+        retakeCaptureId = captureId.takeIf { needsRetake })
 }

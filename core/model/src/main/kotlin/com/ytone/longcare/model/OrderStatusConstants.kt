@@ -66,7 +66,8 @@ enum class ImageType(val value: Int) {
     /** 服务中照片 */
     CENTER_CARE(2),
     /** 服务后照片 */
-    AFTER_CARE(3);
+    AFTER_CARE(3),
+    ELDER_VERIFICATION(4);
     
     companion object {
         fun fromValue(value: Int): ImageType {

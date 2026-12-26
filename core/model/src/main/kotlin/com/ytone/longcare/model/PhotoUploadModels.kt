@@ -28,7 +28,8 @@ data class ImageTask(
     val errorMessage: String? = null,
     val isUploaded: Boolean = false,
     val key: String? = null,
-    val cloudUrl: String? = null
+    val cloudUrl: String? = null,
+    val retakeCaptureId: String? = null,
 ) : java.io.Serializable
 
 /**

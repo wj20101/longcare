@@ -33,21 +33,21 @@ class NfcOrderCompletionTest {
     private val order = OrderKey(7, 2)
     private val repository = mockk<OrderRepository>()
     private val local = mockk<OrderDetailRepository>(relaxed = true)
-    private val images = mockk<OrderImageRepository>(relaxed = true)
+    private val checkouts = readyCheckouts()
     private val system = mockk<ServiceCountdownSystemGateway>(relaxed = true)
     private val lifecycle = mockk<ServiceOrderLifecycle>(relaxed = true)
-    private val completion = NfcOrderCompletionDelegate(local, images, system)
+    private val completion = NfcOrderCompletionDelegate(local, checkouts, system)
     private val state = MutableStateFlow<NfcSignInUiState>(NfcSignInUiState.Initial)
 
     private suspend fun end() = executeEndOrderRequest(lifecycle, repository, completion, state,
-        order, "test-tag", listOf(1), listOf("before"), listOf("after"), emptyList(),
+        testCheckout(order), "test-tag", listOf(1), { fail("location rejected") },
         LocationResult(31.0, 121.0, "test"), 1, NfcUserMessages("网络异常", "详情失败", "定位失败", "定位不可用"))
 
     @Test fun successPublishesOnlyAfterCleanupAndKeepsSummary() = runTest {
-        coEvery { repository.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repository.endOrder(any(), any(), any(), any(), any()) } returns
             ApiResult.Success(EndOrderResultModel(60))
         val release = CompletableDeferred<Unit>()
-        coEvery { local.updateSelectedProjects(order, emptyList()) } coAnswers { release.await() }
+        coEvery { local.finishCheckoutLocally(order, checkoutActor) } coAnswers { release.await() }
         coEvery { local.getCachedOrderInfo(order) } returns ServiceOrderInfoModel(orderId = 7,
             userInfo = UserInfoM(name = "测试客户"),
             projectList = listOf(ServiceProjectM(projectId = 1, projectName = "护理项目")))
@@ -57,12 +57,8 @@ class NfcOrderCompletionTest {
         release.complete(Unit)
         job.join()
         assertEquals(60, (state.value as NfcSignInUiState.Success).endOrderSuccessData?.trueServiceTime)
-        coVerifyOrder {
-            local.endLocalService(order)
-            local.updateSelectedProjects(order, emptyList())
-            images.deleteImagesByOrderId(order)
-        }
-        verify(exactly = 1) { system.cancelCountdownAlarmForOrder(order) }
+        coVerify(exactly = 1) { local.finishCheckoutLocally(order, checkoutActor) }
+        verify(exactly = 1) { system.cancelCountdownAlarmForOrder(order, checkoutActor.owner) }
         val summary = completion.buildServiceCompleteDataFromCache(order, EndOderInfo(projectIdList = listOf(1)), 60)
         assertEquals("测试客户", summary.clientName)
         assertEquals("护理项目", summary.serviceContent)
@@ -70,34 +66,32 @@ class NfcOrderCompletionTest {
 
     @Test fun leavingPageDoesNotCancelAlreadyStartedSuccessCleanup() = runTest {
         val release = CompletableDeferred<Unit>()
-        coEvery { local.endLocalService(order) } coAnswers { release.await() }
-        val job = launch { completion.cleanupResources(order) }
+        coEvery { local.finishCheckoutLocally(order, checkoutActor) } coAnswers { release.await() }
+        val job = launch { completion.complete(order, checkoutActor, lifecycle) }
         runCurrent()
         job.cancel()
         release.complete(Unit)
         job.join()
-        coVerify(exactly = 1) { local.updateSelectedProjects(order, emptyList()) }
-        coVerify(exactly = 1) { images.deleteImagesByOrderId(order) }
+        coVerify(exactly = 1) { local.finishCheckoutLocally(order, checkoutActor) }
     }
 
     @Test fun failedEndRequestPreservesRetryData() = runTest {
-        coEvery { repository.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repository.endOrder(any(), any(), any(), any(), any()) } returns
             ApiResult.Failure(400, "暂不能结束")
         end()
         assertTrue(state.value is NfcSignInUiState.Error)
         coVerify(exactly = 0) { local.endLocalService(any()) }
         coVerify(exactly = 0) { local.updateSelectedProjects(any(), any()) }
-        coVerify(exactly = 0) { images.deleteImagesByOrderId(any()) }
-        verify(exactly = 0) { lifecycle.onOrderEnded(any()) }
+        verify(exactly = 0) { lifecycle.onOrderEnded(any(), checkoutActor.owner) }
     }
 
     @Test fun failedCleanupStillPublishesBusinessSuccess() = runTest {
-        coEvery { repository.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repository.endOrder(any(), any(), any(), any(), any()) } returns
             ApiResult.Success(EndOrderResultModel(60))
-        coEvery { local.endLocalService(order) } throws IllegalStateException("local cleanup failed")
+        coEvery { local.finishCheckoutLocally(order, checkoutActor) } throws IllegalStateException("local cleanup failed")
         end()
         assertEquals(60, (state.value as NfcSignInUiState.Success).endOrderSuccessData?.trueServiceTime)
-        verify(exactly = 1) { lifecycle.onOrderEnded(order.orderId) }
+        verify(exactly = 1) { lifecycle.onOrderEnded(order.orderId, checkoutActor.owner) }
         coVerify(exactly = 0) { local.updateSelectedProjects(any(), any()) }
     }
 }

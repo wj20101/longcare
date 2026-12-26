@@ -65,6 +65,15 @@ class AppNavigatorTest {
         }
     }
 
+    @Test fun restoredOrderCameraRetainsOriginalOwnerCategoryAndCaptureId() {
+        val target = com.ytone.longcare.model.OrderPhotoTarget(
+            com.ytone.longcare.model.OrderKey(42, 9), com.ytone.longcare.model.ImageType.CENTER_CARE, "2:4:7",
+        )
+        val entry = AppNavEntry(CameraRoute(WatermarkData("服务中", "老人", "护理员", "地址"), target))
+        val restored = Json.decodeFromString<AppNavEntry>(Json.encodeToString(entry))
+        assertEquals(target, (restored.route as CameraRoute).target)
+    }
+
     @Test fun evaluationCloseReturnsToCallerAndLateCloseCannotPopNewPage() {
         val navigator = navigator()
         val homeId = navigator.top().id
@@ -98,7 +107,7 @@ class AppNavigatorTest {
             DefaultFaceVerificationRoute(order), UserListRoute("HAVE_SERVICE"),
             UserServiceRecordRoute(Long.MAX_VALUE, "测试", "中国 / \"街道\""), camera, ManualFaceCaptureRoute,
             NfcSignInRoute(order, SignInMode.START_ORDER),
-            NfcSignInRoute(order, SignInMode.END_ORDER, EndOderInfo(listOf(1), listOf("中文"), endType = 2)),
+            NfcSignInRoute(order, SignInMode.END_ORDER, EndOderInfo(listOf(1), "2:3:7", endType = 2)),
             ServiceCountdownRoute(order), ServiceCountdownRoute(order, listOf(1, 2)),
             ServiceCompleteRoute(order, ServiceCompleteData(clientName = "用户", clientAge = 90)),
             EndServiceSelectionRoute(order, 2))
@@ -185,11 +194,9 @@ class AppNavigatorTest {
         assertEquals("{}", nav.results.snapshot())
     }
 
-    @Test fun nestedCameraAndUploadResultsUseExactCallerAndSurviveRestore() {
+    @Test fun nestedCameraResultSurvivesRestoreAndUploadReturnsToItsOriginalCaller() {
         val nav = navigator(ServiceCountdownRoute(order))
         val countdown = nav.top()
-        val input = mapOf(ImageTaskType.BEFORE_CARE to listOf(ImageTask("图片", "content://中文", ImageTaskType.BEFORE_CARE,
-            "file://result", ImageTaskStatus.SUCCESS, "错误?", true, "cloud/key", "https://example.test/photo")))
         nav.navigate(PhotoUploadRoute(order))
         val upload = nav.top()
         nav.navigate(camera)
@@ -203,12 +210,19 @@ class AppNavigatorTest {
         assertEquals(PhotoUploadRoute(order), restored.top().route)
         assertEquals(countdown.id, uploadPage.previousBackStackEntry!!.id)
         assertEquals("content://camera", uploadPage.handle(upload).results.getStateFlow<String>(NavigationConstants.CAPTURED_IMAGE_URI_KEY, null).value)
-        uploadPage.previousBackStackEntry!!.results.set(NavigationConstants.PHOTO_UPLOAD_RESULT_KEY, input)
         uploadPage.popBackStack()
         assertEquals(countdown.id, restored.top().id)
-        val restoredResults = NavigationResults.restore(restored.results.snapshot())
-        assertEquals(input, restoredResults.handle(countdown.id)
-            .getStateFlow<Map<ImageTaskType, List<ImageTask>>>(NavigationConstants.PHOTO_UPLOAD_RESULT_KEY, null).value)
+    }
+
+    @Test fun restoringAnOlderStackKeepsTheCameraResultAndDropsTheRedundantUploadList() {
+        val key = NavigationConstants.CAPTURED_IMAGE_URI_KEY
+        val oldList = "photo_upload_result"
+        val serialized = Json.encodeToString(mapOf("caller" to mapOf(
+            oldList to "obsolete", key to Json.encodeToString("content://camera"),
+        )))
+        val restored = NavigationResults.restore(serialized)
+        assertEquals("content://camera", restored.handle("caller").getStateFlow<String>(key, null).value)
+        assertFalse(restored.snapshot().contains(oldList))
     }
 
     @Test fun consumingEmitsNullAndSameValueCanBeDeliveredAgain() {

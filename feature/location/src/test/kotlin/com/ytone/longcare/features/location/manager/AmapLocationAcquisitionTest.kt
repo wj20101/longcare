@@ -1438,6 +1438,36 @@ class AmapLocationAcquisitionTest {
         verify(exactly = 1) { client.onDestroy() }
     }
 
+    @Test fun `error code 8 auth failure terminates service action immediately without waiting thirty seconds`() = runTest(dispatcher) {
+        val action = async { manager.acquireServiceOrderLocation() }
+        runCurrent()
+        listeners.single().onLocationChanged(sample().also {
+            every { it.errorCode } returns AMapLocation.ERROR_CODE_UNKNOWN
+            every { it.errorInfo } returns "Android exception"
+            every { it.locationDetail } returns "auth fail:USER_KEY_RECYCLED#gsid#123#0701"
+        })
+        val failure = action.await() as LocationAcquisition.Failure
+        assertEquals(LocationFailure.CONFIGURATION, failure.reason)
+        assertEquals(0L, currentTime)
+        assertEquals(false, actionDiagnostics.single()["timedOut"])
+        assertEquals("CONFIGURATION", actionDiagnostics.single()["result"])
+        verify(exactly = 1) { client.onDestroy() }
+    }
+
+    @Test fun `error code 8 auth failure maps to configuration in single location without retrying`() = runTest(dispatcher) {
+        val request = async { singleSource.acquireCurrentLocation(loginFloor) }
+        runCurrent()
+        listeners.single().onLocationChanged(sample().also {
+            every { it.errorCode } returns AMapLocation.ERROR_CODE_UNKNOWN
+            every { it.errorInfo } returns "Android exception"
+            every { it.locationDetail } returns "auth fail:USER_KEY_RECYCLED#0701"
+        })
+        val failure = request.await() as LocationAcquisition.Failure
+        assertEquals(LocationFailure.CONFIGURATION, failure.reason)
+        assertEquals(1, listeners.size)
+        verify(exactly = 1) { client.onDestroy() }
+    }
+
     @Test fun `closing diagnostics retain the client purpose after reporting owner is released`() = runTest(dispatcher) {
         val events = mutableListOf<Map<String, Any?>>()
         every { runtimeReadiness.diagnosticSnapshot() } returns mapOf(

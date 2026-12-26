@@ -1,6 +1,8 @@
 package com.ytone.longcare.features.maindashboard.vm
 
 import com.ytone.longcare.model.ServiceOrderInfoModel
+import com.ytone.longcare.R
+import com.ytone.longcare.domain.repository.OrderImageRepository
 import com.ytone.longcare.model.ServiceProjectM
 import com.ytone.longcare.model.result.ApiResult
 import com.ytone.longcare.common.utils.SystemConfigManager
@@ -32,10 +34,12 @@ class MainDashboardViewModelTest {
 
     private val systemConfigManager = mockk<SystemConfigManager>(relaxed = true)
     private val unifiedOrderRepository = mockk<UnifiedOrderRepository>(relaxed = true)
+    private val photos = mockk<OrderImageRepository>()
     private fun createViewModel(): MainDashboardViewModel {
         return MainDashboardViewModel(
             systemConfigManager = systemConfigManager,
             unifiedOrderRepository = unifiedOrderRepository,
+            images = photos,
         )
     }
 
@@ -72,16 +76,16 @@ class MainDashboardViewModelTest {
     @Test
     fun `buildServiceCountdownNavigationData should use cached order and default to all projects when no selection`() = runTest {
         val orderId = 1001L
-        val orderKey = OrderKey(orderId = orderId, planId = 0)
+        val orderKey = OrderKey(orderId = orderId, planId = 7)
         val orderInfo = createOrderInfo(orderId, listOf(11, 22, 33))
         every { unifiedOrderRepository.getCachedOrderInfo(orderKey) } returns orderInfo
         coEvery { unifiedOrderRepository.getSelectedProjectIds(orderKey) } returns emptyList()
         val viewModel = createViewModel()
 
-        val result = viewModel.buildServiceCountdownNavigationData(orderId = orderId)
+        val result = viewModel.buildServiceCountdownNavigationData(orderId, orderKey.planId)
 
         assertNotNull(result)
-        assertEquals(orderId, result!!.orderKey.orderId)
+        assertEquals(orderKey, result!!.orderKey)
         assertEquals(listOf(11, 22, 33), result.projectIdList)
         coVerify(exactly = 0) { unifiedOrderRepository.getOrderInfo(any()) }
     }
@@ -89,14 +93,14 @@ class MainDashboardViewModelTest {
     @Test
     fun `buildServiceCountdownNavigationData should fetch from api when cache miss and keep selected projects`() = runTest {
         val orderId = 1002L
-        val orderKey = OrderKey(orderId = orderId, planId = 0)
+        val orderKey = OrderKey(orderId = orderId, planId = 7)
         val orderInfo = createOrderInfo(orderId, listOf(1, 2, 3))
         every { unifiedOrderRepository.getCachedOrderInfo(orderKey) } returns null
         coEvery { unifiedOrderRepository.getOrderInfo(orderKey) } returns ApiResult.Success(orderInfo)
         coEvery { unifiedOrderRepository.getSelectedProjectIds(orderKey) } returns listOf(2, 3)
         val viewModel = createViewModel()
 
-        val result = viewModel.buildServiceCountdownNavigationData(orderId = orderId)
+        val result = viewModel.buildServiceCountdownNavigationData(orderId, orderKey.planId)
 
         assertNotNull(result)
         assertEquals(listOf(2, 3), result!!.projectIdList)
@@ -109,7 +113,7 @@ class MainDashboardViewModelTest {
             every { any<Any>().logE(any(), any(), any()) } returns Unit
 
             val orderId = 1003L
-            val orderKey = OrderKey(orderId = orderId, planId = 0)
+            val orderKey = OrderKey(orderId = orderId, planId = 7)
             every { unifiedOrderRepository.getCachedOrderInfo(orderKey) } returns null
             coEvery { unifiedOrderRepository.getOrderInfo(orderKey) } returns ApiResult.Failure(
                 code = 500,
@@ -117,7 +121,7 @@ class MainDashboardViewModelTest {
             )
             val viewModel = createViewModel()
 
-            val result = viewModel.buildServiceCountdownNavigationData(orderId = orderId)
+            val result = viewModel.buildServiceCountdownNavigationData(orderId, orderKey.planId)
 
             assertNull(result)
             assertEquals(
@@ -129,6 +133,16 @@ class MainDashboardViewModelTest {
         } finally {
             unmockkStatic("com.ytone.longcare.common.utils.LogExtKt")
         }
+    }
+
+    @Test
+    fun `absent or ambiguous home plan stops navigation before requesting order details`() = runTest {
+        coEvery { photos.recordedPhotoOrder(42) } returns null
+        val viewModel = createViewModel()
+
+        assertNull(viewModel.buildServiceCountdownNavigationData(42, 0))
+        assertEquals(UiText.Resource(R.string.nfc_order_detail_load_failed), viewModel.uiMessages.value.single().content)
+        coVerify(exactly = 0) { unifiedOrderRepository.getOrderInfo(any()) }
     }
 
     private fun createOrderInfo(orderId: Long, projectIds: List<Int>): ServiceOrderInfoModel {

@@ -77,7 +77,8 @@ data class TodayServiceOrderModel(
      * 失能等级
      */
     @param:Json(name = "disabilityName")
-    val disabilityName: String? = null
+    val disabilityName: String? = null,
+    @param:Json(name = "planId") val planId: Int = 0,
 )
 
 /**

@@ -44,7 +44,6 @@ fun IdentificationScreen(
     val faceSetupState by identificationViewModel.faceSetupState.collectAsStateWithLifecycle()
     val pendingUiActions by identificationViewModel.pendingUiActions.collectAsStateWithLifecycle()
     val faceSdkLaunchRequest by identificationViewModel.faceSdkLaunchRequest.collectAsStateWithLifecycle()
-    val capturedImageUri by actions.capturedImageUriFlow.collectAsStateWithLifecycle()
     val faceImagePath by actions.faceImagePathFlow.collectAsStateWithLifecycle()
     val defaultFaceVerificationResult by actions.defaultFaceVerificationResultFlow.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -63,12 +62,9 @@ fun IdentificationScreen(
     }
     fun openElderCamera() {
         scope.launch {
-            navigateToElderCamera(
-                sharedOrderDetailViewModel = sharedOrderDetailViewModel,
-                identificationViewModel = identificationViewModel,
-                actions = actions,
-                orderKey = orderKey
-            )
+            identificationViewModel.elderCameraRequest(orderKey)?.let { request ->
+                actions.onNavigateToCamera(request.watermark, request.target)
+            }
         }
     }
 
@@ -88,10 +84,10 @@ fun IdentificationScreen(
     )
 
     fun requestElderRecordPhoto() {
-        if (UnifiedPermissionHelper.isCameraPermissionGranted(context)) {
-            openElderCamera()
-        } else {
-            showCameraPurposeNotice = true
+        scope.launch {
+            if (identificationViewModel.resumeElderPhoto(orderKey, retryRejected = true)) return@launch
+            if (UnifiedPermissionHelper.isCameraPermissionGranted(context)) openElderCamera()
+            else showCameraPurposeNotice = true
         }
     }
 
@@ -119,11 +115,9 @@ fun IdentificationScreen(
         orderKey = orderKey,
         sharedOrderDetailViewModel = sharedOrderDetailViewModel,
         identificationViewModel = identificationViewModel,
-        capturedImageUri = capturedImageUri,
         faceImagePath = faceImagePath,
         faceVerificationState = faceVerificationState,
         currentVerificationType = currentVerificationType,
-        photoUploadState = photoUploadState,
         pendingUiActions = pendingUiActions,
         context = context
     )
@@ -135,7 +129,7 @@ fun IdentificationScreen(
         faceSetupState = faceSetupState,
         identificationViewModel = identificationViewModel,
         onNavigateBack = actions.onNavigateBack,
-        onNavigateToSelectService = { actions.onNavigateToSelectService(orderKey) },
+        onNavigateToSelectService = { if (identificationViewModel.canSelectService()) actions.onNavigateToSelectService(orderKey) },
         onVerifyServicePerson = { identificationViewModel.verifyServicePerson(orderKey) },
         onVerifyElder = ::requestElderRecordPhoto,
     )
@@ -152,17 +146,4 @@ fun IdentificationScreen(
             onDismiss = { showCameraPurposeNotice = false }
         )
     }
-}
-
-private suspend fun navigateToElderCamera(
-    sharedOrderDetailViewModel: SharedOrderDetailViewModel,
-    identificationViewModel: IdentificationViewModel,
-    actions: IdentificationActions,
-    orderKey: OrderKey
-) {
-    val watermarkData = identificationViewModel.generateWatermarkData(
-        address = sharedOrderDetailViewModel.getUserAddress(orderKey),
-        orderKey = orderKey
-    )
-    actions.onNavigateToCamera(watermarkData)
 }

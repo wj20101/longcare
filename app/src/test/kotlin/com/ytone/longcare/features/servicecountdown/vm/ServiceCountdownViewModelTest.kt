@@ -122,16 +122,16 @@ class ServiceCountdownViewModelTest {
     }
     
     @Test
-    fun `loadUploadedImagesFromRepository should call repository`() = runTest {
+    fun `checkout validates the current Room photos`() = runTest {
         // Given
         val orderKey = OrderKey(12345L, 0)
         
         // When
-        viewModel.loadUploadedImagesFromRepository(orderKey)
+        viewModel.checkoutAccountIfReady(orderKey)
         advanceUntilIdle() // Wait for coroutine
         
         // Then
-        coVerify(exactly = 1) { imageRepository.getImagesByOrderId(orderKey) }
+        coVerify(exactly = 1) { imageRepository.checkoutAccountIfReady(orderKey) }
     }
 
     @Test

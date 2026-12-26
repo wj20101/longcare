@@ -15,8 +15,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ytone.longcare.core.navigation.NavigationConstants
 import com.ytone.longcare.model.WatermarkData
-import com.ytone.longcare.model.ImageTask
-import com.ytone.longcare.model.ImageTaskType
 import com.ytone.longcare.presentation.sales.SalesPage
 import androidx.activity.compose.BackHandler
 import com.ytone.longcare.shared.vm.TodayOrderViewModel
@@ -47,7 +45,6 @@ class Navigation3StateTest {
     private val identity = mutableStateOf("user-1")
     private lateinit var activity: ComponentActivity
     private val camera = CameraRoute(WatermarkData("测试", "", "", ""))
-    private val photoMap = mapOf(ImageTaskType.BEFORE_CARE to listOf(ImageTask("1", "content://photo", ImageTaskType.BEFORE_CARE)))
 
     class ProbeViewModel : ViewModel() {
         var cleared = false
@@ -104,7 +101,7 @@ class Navigation3StateTest {
                         Text("PHOTO ORDER ${entry.route<PhotoUploadRoute>().orderParams.orderId}")
                         Text(captured ?: "NO CAPTURE")
                         Button(onClick = { page.navigate(camera) }) { Text("NESTED CAMERA") }
-                        Button(onClick = { page.returnResult(NavigationConstants.PHOTO_UPLOAD_RESULT_KEY, photoMap) }) { Text("PUBLISH") }
+                        Button(onClick = { page.popBackStack() }) { Text("PUBLISH") }
                     }
                 }
             }
@@ -117,13 +114,12 @@ class Navigation3StateTest {
         val uri by entry.results.getStateFlow<String>(NavigationConstants.CAPTURED_IMAGE_URI_KEY, null).collectAsState()
         val face by entry.results.getStateFlow<String>(NavigationConstants.FACE_IMAGE_PATH_KEY, null).collectAsState()
         val verified by entry.results.getStateFlow<Boolean>(NavigationConstants.DEFAULT_FACE_VERIFICATION_RESULT_KEY, null).collectAsState()
-        val photos by entry.results.getStateFlow<Map<ImageTaskType, List<ImageTask>>>(NavigationConstants.PHOTO_UPLOAD_RESULT_KEY, null).collectAsState()
         val page = nav.forEntry(entry.id)
         Column {
             Text("HOME")
             Text(uri ?: "EMPTY")
             Text("SALES HOME")
-            Text("FACE $face / VERIFIED $verified / PHOTOS ${photos?.size}")
+            Text("FACE $face / VERIFIED $verified")
             Button(onClick = { page.navigate(SalesRoute(SalesPage.REGISTRATION)) }) { Text("OPEN SALES REGISTRATION") }
             Button(onClick = { page.navigateToCarePlansList() }) { Text("PLANS") }
             Button(onClick = { page.navigateToServiceRecordsList() }) { Text("RECORDS") }
@@ -337,10 +333,10 @@ class Navigation3StateTest {
         compose.setContent { Content() }
         compose.onNodeWithText("MANUAL").performClick()
         compose.onNodeWithText("MANUAL SUCCESS").performClick()
-        compose.onNodeWithText("FACE /mock/face.jpg / VERIFIED null / PHOTOS null").assertExists()
+        compose.onNodeWithText("FACE /mock/face.jpg / VERIFIED null").assertExists()
         compose.onNodeWithText("VERIFY").performClick()
         compose.onNodeWithText("VERIFY CANCEL").performClick()
-        compose.onNodeWithText("FACE /mock/face.jpg / VERIFIED false / PHOTOS null").assertExists()
+        compose.onNodeWithText("FACE /mock/face.jpg / VERIFIED false").assertExists()
         compose.onNodeWithText("VERIFY").performClick()
         compose.onNodeWithText("VERIFY SUCCESS").performClick()
         compose.onNodeWithText("UPLOAD").performClick()
@@ -349,7 +345,7 @@ class Navigation3StateTest {
         compose.onNodeWithText("CAPTURE").performClick()
         compose.onNodeWithText("content://same").assertExists()
         compose.onNodeWithText("PUBLISH").performClick()
-        compose.onNodeWithText("FACE /mock/face.jpg / VERIFIED true / PHOTOS 1").assertExists()
+        compose.onNodeWithText("FACE /mock/face.jpg / VERIFIED true").assertExists()
         compose.onNodeWithText("EMPTY").assertExists() // Nested camera must not write Home's mailbox.
     }
 

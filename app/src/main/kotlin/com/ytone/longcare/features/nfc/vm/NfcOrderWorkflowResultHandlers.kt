@@ -4,26 +4,6 @@ import com.ytone.longcare.model.result.ApiResult
 import com.ytone.longcare.model.OrderKey
 import kotlinx.coroutines.flow.MutableStateFlow
 
-internal fun createEndOrderParams(
-    orderKey: OrderKey,
-    nfcDeviceId: String,
-    projectIdList: List<Int>,
-    beginImgList: List<String>,
-    endImageList: List<String>,
-    centerImgList: List<String>,
-    endType: Int
-): EndOrderParams {
-    return EndOrderParams(
-        orderKey = orderKey,
-        nfcDeviceId = nfcDeviceId,
-        porjectIdList = projectIdList,
-        beginImgList = beginImgList,
-        endImageList = endImageList,
-        centerImgList = centerImgList,
-        endType = endType
-    )
-}
-
 internal fun applyOrderCheckSuccess(
     uiState: MutableStateFlow<NfcSignInUiState>
 ) {

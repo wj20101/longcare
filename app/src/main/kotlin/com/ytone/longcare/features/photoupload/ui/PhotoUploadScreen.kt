@@ -66,26 +66,20 @@ fun PhotoUploadScreen(
         scope.launch { snackbarHostState.showSnackbar(message) }
     }
 
-    PhotoUploadScreenEffects(
-        actions = actions,
-        orderKey = orderKey,
-        viewModel = viewModel,
-        sharedViewModel = sharedViewModel,
-        currentTaskType = currentTaskType,
-        onPhotoLimitReached = { maxCount ->
-            showMessage(resources.getString(R.string.photo_upload_limit_reached, maxCount))
-        },
-        onPhotoProcessingFailed = showMessage,
-    )
-    
+    LaunchedEffect(viewModel, sharedViewModel, orderKey) {
+        viewModel.setOrderKey(orderKey)
+        sharedViewModel.getOrderInfo(orderKey)
+    }
+    LaunchedEffect(viewModel) { viewModel.events.collect { showMessage(it) } }
+
     fun openCameraForTask(taskType: ImageTaskType) {
         scope.launch {
-            val watermarkData = viewModel.generateWatermarkData(
-                taskType = taskType,
-                address = sharedViewModel.getUserAddress(orderKey),
-                orderId = orderKey.orderId
-            )
-            actions.onNavigateToCamera(watermarkData)
+            val data = viewModel.cameraRequest(taskType, orderKey)
+            if (data != null && viewModel.currentTaskType.value == taskType) {
+                actions.onNavigateToCamera(data.watermark, data.target)
+            } else if (data == null) {
+                showMessage(resources.getString(com.ytone.longcare.core.ui.R.string.order_detail_load_failed))
+            }
         }
     }
 
@@ -102,18 +96,18 @@ fun PhotoUploadScreen(
         }
     )
 
-    val requestCameraForTask: (ImageTaskType) -> Unit = { taskType ->
+    fun requestCameraForTask(taskType: ImageTaskType, retakeId: String? = null) {
         when {
             !photoLimitState.isLoaded -> {
                 showMessage(resources.getString(R.string.photo_upload_config_loading))
             }
-            !viewModel.canAddPhoto(taskType) -> {
+            retakeId == null && !viewModel.canAddPhoto(taskType) -> {
                 photoLimitState.maxPhotosPerCategory?.let { maxCount ->
                     showMessage(resources.getString(R.string.photo_upload_limit_reached, maxCount))
                 }
             }
             else -> {
-                viewModel.setCurrentTaskType(taskType)
+                viewModel.setCurrentTaskType(taskType, retakeId)
                 if (UnifiedPermissionHelper.isCameraPermissionGranted(context)) {
                     openCameraForTask(taskType)
                 } else {
@@ -172,7 +166,11 @@ fun PhotoUploadScreen(
                 onAddAfterCarePhoto = {
                     requestCameraForTask(ImageTaskType.AFTER_CARE)
                 },
-                onRetryTask = viewModel::retryTask,
+                onRetryTask = { id ->
+                    val task = imageTasks.firstOrNull { it.id == id }
+                    if (task?.retakeCaptureId != null) requestCameraForTask(task.taskType, task.retakeCaptureId)
+                    else viewModel.retryTask(id)
+                },
                 onRemoveTask = viewModel::removeTask
             )
         }

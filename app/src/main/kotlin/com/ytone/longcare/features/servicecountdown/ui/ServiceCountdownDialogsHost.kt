@@ -12,7 +12,7 @@ import com.ytone.longcare.R
 internal fun ServiceCountdownDialogsHost(
     permissionIssue: ServiceCountdownPermissionIssue?,
     onDismissPermissionDialog: () -> Unit,
-    showConfirmDialog: Boolean,
+    confirmOwner: String?,
     onDismissConfirmDialog: () -> Unit,
     showOrderStateErrorDialog: Boolean,
     orderStateErrorMessage: String,
@@ -43,13 +43,14 @@ internal fun ServiceCountdownDialogsHost(
     )
 
     ConfirmEarlyEndServiceDialog(
-        visible = showConfirmDialog,
+        visible = confirmOwner != null,
         onDismiss = onDismissConfirmDialog,
         onConfirm = {
             handleEndService(
                 orderKey = orderKey,
                 projectIdList = projectIdList,
                 actions = actions,
+                photoOwner = confirmOwner ?: return@ConfirmEarlyEndServiceDialog,
                 endType = 2
             )
         }

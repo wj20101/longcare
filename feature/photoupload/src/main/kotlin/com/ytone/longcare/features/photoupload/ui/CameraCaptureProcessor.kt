@@ -1,5 +1,7 @@
 package com.ytone.longcare.features.photoupload.ui
 
+import java.util.UUID
+import com.ytone.longcare.common.image.orderCameraInputs
 import android.content.Context
 import android.graphics.Bitmap
 import android.widget.ImageView
@@ -22,17 +24,20 @@ internal suspend fun takePhoto(
     context: Context,
     watermarkData: WatermarkData,
     previewLogo: ImageView?,
-    isFrontCamera: Boolean,
     lifecycle: Lifecycle,
     captureImage: suspend (File, prepareWatermark: () -> Boolean) -> CaptureStamp?,
     processCapturedImage: suspend (WatermarkedCaptureRequest) -> File,
+    reservedOutput: File? = null,
     deliver: (File) -> Boolean,
 ) {
     var undelivered: File? = null
     var captured = false
     val caller = currentCoroutineContext()
     try {
-        val input = File.createTempFile("temp_capture_", ".jpg", context.cacheDir)
+        val directory = reservedOutput?.let { orderCameraInputs(context, it).also { dir -> dir.mkdirs() } }
+            ?: context.cacheDir
+        // Leave no empty input behind when location acquisition is cancelled before the shutter.
+        val input = File(directory, "temp_capture_" + UUID.randomUUID() + ".jpg")
         var logo: Bitmap? = null
         var watermark: Bitmap? = null
         try {
@@ -55,14 +60,19 @@ internal suspend fun takePhoto(
             caller.ensureActive()
             // Take ownership of the output even if the page exits as the encoder returns from IO.
             withContext(NonCancellable) {
-                undelivered = processCapturedImage(WatermarkedCaptureRequest(input, bitmap, 13 * density, 14 * density, isFrontCamera))
+                val photo = processCapturedImage(
+                    WatermarkedCaptureRequest(input, bitmap, 13 * density, 14 * density, reservedOutput),
+                )
+                // Only sales images transfer ownership via navigation. Room owns order outputs.
+                if (reservedOutput == null) undelivered = photo
             }
         } finally {
-            input.delete()
+            if (reservedOutput == null) input.delete()
             logo?.recycle()
             watermark?.let { if (!it.isRecycled) it.recycle() }
         }
 
+        if (reservedOutput != null) return
         val file = requireNotNull(undelivered)
         caller.ensureActive()
         lifecycle.withResumed {

@@ -10,9 +10,6 @@ import com.ytone.longcare.common.utils.singleClick
 import com.ytone.longcare.R
 import com.ytone.longcare.features.photoupload.api.PhotoUploadActions
 import com.ytone.longcare.features.photoupload.viewmodel.PhotoProcessingViewModel
-import com.ytone.longcare.model.ImageTask
-import com.ytone.longcare.model.ImageTaskStatus
-import com.ytone.longcare.model.ImageTaskType
 import com.ytone.longcare.ui.components.BottomSafeActionContainer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,10 +58,8 @@ private suspend fun handleConfirmUpload(
     try {
         val uploadResult = viewModel.uploadSuccessfulImagesToCloud()
         uploadResult.fold(
-            onSuccess = { uploadedKeysMap ->
-                val currentTasks = viewModel.imageTasks.value
-                val imageTasksMap = uploadedKeysMap.toTaskMap(currentTasks)
-                actions.onPublishPhotoUploadResultAndNavigateBack(imageTasksMap)
+            onSuccess = {
+                actions.onNavigateBack()
                 com.ytone.longcare.common.utils.KLogger.w("NavigationDebug", "PhotoUploadScreen: Upload Success -> navigateBack")
             },
             onFailure = {
@@ -75,19 +70,5 @@ private suspend fun handleConfirmUpload(
         throw e
     } catch (_: Exception) {
         onShowMessage(resources.getString(R.string.photo_upload_unexpected_error))
-    }
-}
-
-private fun Map<ImageTaskType, List<String>>.toTaskMap(
-    tasks: List<ImageTask>,
-): Map<ImageTaskType, List<ImageTask>> {
-    return mapValues { (taskType, keys) ->
-        keys.mapNotNull { key ->
-            tasks.find { task ->
-                task.taskType == taskType &&
-                    task.key == key &&
-                    task.status == ImageTaskStatus.SUCCESS
-            }
-        }
     }
 }

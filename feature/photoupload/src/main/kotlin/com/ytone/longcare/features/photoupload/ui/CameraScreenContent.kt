@@ -1,5 +1,10 @@
 package com.ytone.longcare.features.photoupload.ui
 
+import androidx.lifecycle.withResumed
+import kotlinx.coroutines.CancellationException
+import com.ytone.longcare.domain.repository.PhotoLimitReached
+import com.ytone.longcare.model.OrderPhotoTarget
+import com.ytone.longcare.domain.repository.OrderPhotoOutput
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
@@ -36,7 +41,9 @@ import kotlinx.coroutines.launch
 internal fun CameraContent(
     context: Context,
     watermarkData: WatermarkData,
+    target: OrderPhotoTarget?,
     viewModel: CameraViewModel,
+    onOrderPhotoSaved: () -> Unit,
     onImageCaptured: (File) -> Boolean,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -53,6 +60,7 @@ internal fun CameraContent(
     val logoImg by viewModel.syLogoImg.collectAsStateWithLifecycle()
     val onLocationFailure = rememberCameraLocationFailureHandler()
     val scope = rememberCoroutineScope()
+    val returnOrderPhoto by rememberUpdatedState(onOrderPhotoSaved)
     val returnImage by rememberUpdatedState(onImageCaptured)
     var isFrontCamera by remember { mutableStateOf(false) }
     var isCameraSwitching by remember { mutableStateOf(false) }
@@ -92,22 +100,43 @@ internal fun CameraContent(
         }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             viewModel.awaitCountdown(delayMode.seconds) { countdownSeconds = it }
-            takePhoto(
-                context = context,
-                watermarkData = watermarkData,
-                previewLogo = binding.logoImageView,
-                isFrontCamera = isFrontCamera,
-                lifecycle = lifecycleOwner.lifecycle,
-                captureImage = { file, prepareWatermark ->
-                    cameraController.saveLocatedImage(
-                        context, file, viewModel, prepareWatermark,
-                        onDispatched = { shutterDispatched = true },
-                        onLocationFailure = onLocationFailure,
-                    )
-                },
-                processCapturedImage = viewModel::processCapturedImage,
-                deliver = { file -> viewModel.isCurrentAccount() && returnImage(file) },
-            )
+            suspend fun writePhoto(destination: File? = null, output: OrderPhotoOutput? = null) {
+                takePhoto(
+                    context = context,
+                    watermarkData = watermarkData,
+                    previewLogo = binding.logoImageView,
+                    lifecycle = lifecycleOwner.lifecycle,
+                    captureImage = { file, prepareWatermark ->
+                        cameraController.saveLocatedImage(
+                            context, file, viewModel, prepareWatermark,
+                            onDispatched = { shutterDispatched = true },
+                            output = output,
+                            onLocationFailure = onLocationFailure,
+                        )
+                    },
+                    reservedOutput = destination,
+                    processCapturedImage = { request ->
+                        viewModel.processCapturedImage(request.copy(recordEncoding = output?.let { it::recordEncoding }))
+                    },
+                    deliver = { file -> viewModel.isCurrentAccount() && returnImage(file) },
+                )
+            }
+            if (target == null) {
+                writePhoto()
+            } else {
+                try {
+                    val uri = viewModel.captureOrderPhoto(target) { path -> writePhoto(File(path), this) }
+                    if (uri != null) lifecycleOwner.lifecycle.withResumed {
+                        if (viewModel.isCurrentAccount()) returnOrderPhoto()
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (limit: PhotoLimitReached) {
+                    Toast.makeText(context, context.getString(R.string.photo_category_limit, limit.limit), Toast.LENGTH_LONG).show()
+                } catch (_: Exception) {
+                    Toast.makeText(context, R.string.camera_capture_save_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         shutterJob = job
         job.invokeOnCompletion {

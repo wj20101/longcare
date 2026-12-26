@@ -29,9 +29,7 @@ data class ServiceCountdownRoute(
 @Serializable
 data class EndOderInfo(
     val projectIdList: List<Int> = emptyList(),
-    val beginImgList: List<String> = emptyList(),
-    val centerImgList: List<String> = emptyList(),
-    val endImgList: List<String> = emptyList(),
+    val photoOwner: String? = null,
     val endType: Int = 1
 )
 
@@ -58,5 +56,6 @@ data class ServiceCompleteData(
 data class EndServiceSelectionRoute(
     val orderParams: OrderNavParams,
     val endType: Int,
-    val initialProjectIdList: List<Int> = emptyList()
+    val initialProjectIdList: List<Int> = emptyList(),
+    val photoOwner: String? = null,
 ) : AppRoute

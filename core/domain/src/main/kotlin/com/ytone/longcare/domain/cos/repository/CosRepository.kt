@@ -10,6 +10,9 @@ import com.ytone.longcare.model.CosStorageException
  * 提供文件上传、下载、删除等功能
  */
 interface CosRepository {
+    /** Resolve once under the authorized COS prefix, before any PUT is attempted. */
+    suspend fun photoObjectKey(folderType: Int, uniqueName: String, generation: Long): String
+
     
     /**
      * 上传文件
@@ -59,5 +62,5 @@ interface CosRepository {
      * @param key 文件键名
      * @return 文件大小（字节），文件不存在返回 null，其它失败抛出 [CosStorageException]
      */
-    suspend fun getFileSize(key: String): Long?
+    suspend fun getFileSize(key: String, generation: Long): Long?
 }

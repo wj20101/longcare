@@ -8,7 +8,7 @@ import com.ytone.longcare.domain.location.LocationFacade
 import com.ytone.longcare.domain.order.OrderRepository
 import com.ytone.longcare.domain.order.ServiceOrderLifecycle
 import com.ytone.longcare.domain.repository.OrderDetailRepository
-import com.ytone.longcare.domain.repository.OrderImageRepository
+import com.ytone.longcare.domain.repository.OrderPhotoCheckout
 import com.ytone.longcare.features.servicecountdown.domain.ServiceCountdownSystemGateway
 import com.ytone.longcare.features.nfc.ui.R65cWorkflowHidCapturedKeyEvent
 import com.ytone.longcare.model.OrderKey
@@ -35,7 +35,7 @@ class NfcWorkflowViewModel @Inject constructor(
     private val externalRfidReaderManager: ExternalRfidReaderManager,
     private val locationFacade: LocationFacade,
     private val unifiedOrderRepository: OrderDetailRepository,
-    private val imageRepository: OrderImageRepository,
+    private val checkouts: OrderPhotoCheckout,
     private val serviceCountdownSystemGateway: ServiceCountdownSystemGateway,
     private val nfcDeviceCapabilities: NfcDeviceCapabilities,
     textResolver: ResourceTextResolver,
@@ -55,10 +55,11 @@ class NfcWorkflowViewModel @Inject constructor(
         textResolver = textResolver,
         orderRepository = orderRepository,
         unifiedOrderRepository = unifiedOrderRepository,
-        imageRepository = imageRepository,
+        checkouts = checkouts,
         serviceCountdownSystemGateway = serviceCountdownSystemGateway,
         uiState = _uiState,
         userMessages = userMessages,
+        submissionScope = viewModelScope,
     )
 
     private val locationDelegate = NfcLocationDelegate(
@@ -100,7 +101,7 @@ class NfcWorkflowViewModel @Inject constructor(
 
     private fun launchOrderDelegateAction(action: suspend NfcOrderWorkflowDelegate.() -> Unit) {
         if (orderActionJob?.isActive == true) return
-        orderActionJob = viewModelScope.launch { orderDelegate.action() }
+        orderActionJob = viewModelScope.launch { orderDelegate.runFromUi { orderDelegate.action() } }
     }
 
     fun confirmEndOrder(params: EndOrderParams, request: suspend () -> LocationRequestResult = locationDelegate::acquireLocation) {

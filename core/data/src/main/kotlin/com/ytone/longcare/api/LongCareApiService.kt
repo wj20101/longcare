@@ -4,6 +4,7 @@ import com.ytone.longcare.api.model.CheckResultDto
 import com.ytone.longcare.api.model.GetCheckResultRequestDto
 
 import com.ytone.longcare.model.result.ApiResult
+import com.ytone.longcare.network.interceptor.SinglePostAttempt
 import com.ytone.longcare.common.network.AllowEmptyData
 import com.ytone.longcare.common.network.SuppressSessionInvalidation
 import com.ytone.longcare.model.OrderListParamModel
@@ -145,7 +146,7 @@ interface LongCareApiService {
      * @return 无返回值
      */
     @POST("/V1/Service/EndOrder")
-    suspend fun endOrder(@Body endOrderParamModel: EndOrderParamModel): ApiResult<EndOrderResultModel>
+    suspend fun endOrder(@Body endOrderParamModel: EndOrderParamModel, @Tag attempt: SinglePostAttempt): ApiResult<EndOrderResultModel>
 
     /**
      * 添加定位
@@ -222,8 +223,12 @@ interface LongCareApiService {
      * @param upUserStartImgParamModel 请求参数，包含订单ID和用户图片集合
      * @return 无返回值
      */
+    @AllowEmptyData
     @POST("/V1/Service/UpUserStartImg")
-    suspend fun upUserStartImg(@Body upUserStartImgParamModel: UpUserStartImgParamModel): ApiResult<Unit>
+    suspend fun upUserStartImg(
+        @Body upUserStartImgParamModel: UpUserStartImgParamModel,
+        @Tag attempt: SinglePostAttempt,
+    ): ApiResult<Unit?>
 
     /**
      * 版本检测；成功响应的 data 为 null 或缺失表示没有可更新版本。

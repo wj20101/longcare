@@ -1,5 +1,8 @@
 package com.ytone.longcare.features.nfc.vm
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+
 import android.os.SystemClock
 import com.ytone.longcare.common.event.AppEventBus
 import com.ytone.longcare.common.event.AppEvent
@@ -34,7 +37,7 @@ class NfcLocationFreshnessTest {
     private val text = mockk<ResourceTextResolver> { every { text(any()) } returns "location insufficient" }
     private val details = mockk<OrderDetailRepository>(relaxed = true)
     private val delegate = NfcOrderWorkflowDelegate(facade, text, lifecycle, orders,
-        details, nfcTestImageRepository(), mockk(relaxed = true), state, messages)
+        details, readyCheckouts(), mockk(relaxed = true), state, messages, CoroutineScope(Dispatchers.Unconfined))
     private val sample = LocationResult(31.0, 121.0, "test", 8f, "GCJ02", 5, 1,
         locationTime = System.currentTimeMillis(), receivedAt = System.currentTimeMillis(), receivedElapsedRealtime = 1_000)
     private val key = OrderKey(1)
@@ -67,39 +70,39 @@ class NfcLocationFreshnessTest {
 
     @Test fun `slow end precheck finishes before acquiring submission location`() = runTest {
         coEvery { orders.checkEndOrder(any(), any()) } coAnswers { delay(16_000); ApiResult.Success(Unit) }
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
-        val job = launch { delegate.endOrder(key, "tag", emptyList(), emptyList(), emptyList()) }
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
+        val job = launch { delegate.endOrder(key, "tag", listOf(7), checkoutActor) }
         runCurrent()
         coVerify(exactly = 0) { facade.acquireServiceOrderLocation() }
         advanceTimeBy(16_000)
         runCurrent()
         job.join()
         coVerify(exactly = 1) { facade.acquireServiceOrderLocation() }
-        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), any(), any(), any(), "121.0", "31.0", 1) }
-        verify(exactly = 1) { lifecycle.onOrderEnded(1) }
+        coVerify(exactly = 1) { orders.endOrder(any(), any(), any(), match { it.longitude == 121.0 && it.latitude == 31.0 }, 1) }
+        verify(exactly = 1) { lifecycle.onOrderEnded(1, checkoutActor.owner) }
     }
 
     @Test fun `precision failure keeps end photos and projects and retry only reacquires location`() = runTest {
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
         coEvery { facade.acquireServiceOrderLocation() } returns LocationAcquisition.Failure(LocationFailure.PRECISION, sample.copy(accuracy = 2_000f))
-        delegate.endOrder(key, "tag", listOf(7), listOf("before"), listOf("after"), listOf("middle"))
+        delegate.endOrder(key, "tag", listOf(7), checkoutActor)
         assertTrue(delegate.hasPendingEndLocation)
-        verify(exactly = 0) { lifecycle.onOrderEnded(any()) }
-        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
+        verify(exactly = 0) { lifecycle.onOrderEnded(any(), checkoutActor.owner) }
+        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any()) }
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
         delegate.retryEndLocation { LocationRequestResult.Coordinates(sample) }
         coVerify(exactly = 1) { orders.checkEndOrder(1, listOf(7)) }
-        coVerify(exactly = 1) { orders.endOrder(1, "tag", listOf(7), listOf("before"), listOf("middle"), listOf("after"), "121.0", "31.0", 1) }
+        coVerify(exactly = 1) { orders.endOrder(testCheckout(key), "tag", listOf(7), sample, 1) }
         assertFalse(delegate.hasPendingEndLocation)
     }
 
     @Test fun `long end confirmation wait acquires fresh location only after confirmation`() = runTest {
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Failure(3005, "confirm")
-        delegate.endOrder(key, "tag", emptyList(), emptyList(), emptyList())
+        delegate.endOrder(key, "tag", listOf(7), checkoutActor)
         val pending = (state.value as NfcSignInUiState.ShowConfirmDialog).endOrderParams
         coVerify(exactly = 0) { facade.acquireServiceOrderLocation() }
         delay(60_000)
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
         delegate.confirmEndOrder(pending)
         coVerify(exactly = 1) { facade.acquireServiceOrderLocation() }
         assertTrue(state.value is NfcSignInUiState.Success)
@@ -207,7 +210,7 @@ class NfcLocationFreshnessTest {
                 orders.checkOrder(orderKey.orderId, "tag", location.longitude.toString(), location.latitude.toString())
             }
         }
-        verify(exactly = 0) { lifecycle.onOrderEnded(any()) }
+        verify(exactly = 0) { lifecycle.onOrderEnded(any(), checkoutActor.owner) }
     }
 
     @Test fun `end submits fresh GPS coordinates and waits for API success before ending lifecycle`() = runTest {
@@ -222,27 +225,26 @@ class NfcLocationFreshnessTest {
             val orderKey = OrderKey(index + 1L)
             val response = CompletableDeferred<ApiResult<EndOrderResultModel>>()
             coEvery { facade.acquireServiceOrderLocation() } returns LocationAcquisition.Success(location)
-            coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { response.await() }
-            val job = launch { delegate.endOrder(orderKey, "tag", listOf(7), listOf("before"), listOf("after"), listOf("middle")) }
+            coEvery { orders.endOrder(any(), any(), any(), any(), any()) } coAnswers { response.await() }
+            val job = launch { delegate.endOrder(orderKey, "tag", listOf(7), checkoutActor) }
             runCurrent()
 
             coVerify(exactly = 1) {
-                orders.endOrder(orderKey.orderId, "tag", listOf(7), listOf("before"), listOf("middle"), listOf("after"),
-                    location.longitude.toString(), location.latitude.toString(), 1)
+                orders.endOrder(testCheckout(orderKey), "tag", listOf(7), location, 1)
             }
-            verify(exactly = 0) { lifecycle.onOrderEnded(orderKey.orderId) }
+            verify(exactly = 0) { lifecycle.onOrderEnded(orderKey.orderId, checkoutActor.owner) }
 
             response.complete(ApiResult.Success(EndOrderResultModel(60)))
             job.join()
 
-            verify(exactly = 1) { lifecycle.onOrderEnded(orderKey.orderId) }
+            verify(exactly = 1) { lifecycle.onOrderEnded(orderKey.orderId, checkoutActor.owner) }
             assertTrue(state.value is NfcSignInUiState.Success)
         }
     }
 
     @Test fun `failed end submission with fresh GPS leaves the order lifecycle active`() = runTest {
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns ApiResult.Failure(4001, "not ended")
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } returns ApiResult.Failure(4001, "not ended")
         for ((index, offset) in listOf(5_000L, -60_000L).withIndex()) {
             val receivedAt = System.currentTimeMillis()
             val location = sample.copy(
@@ -251,12 +253,12 @@ class NfcLocationFreshnessTest {
             )
             coEvery { facade.acquireServiceOrderLocation() } returns LocationAcquisition.Success(location)
 
-            delegate.endOrder(OrderKey(index + 1L), "tag", emptyList(), emptyList(), emptyList())
+            delegate.endOrder(OrderKey(index + 1L), "tag", listOf(7), checkoutActor)
 
             assertEquals("not ended", (state.value as NfcSignInUiState.Error).message)
         }
-        coVerify(exactly = 2) { orders.endOrder(any(), any(), any(), any(), any(), any(), "121.0", "31.0", 1) }
-        verify(exactly = 0) { lifecycle.onOrderEnded(any()) }
+        coVerify(exactly = 2) { orders.endOrder(any(), any(), any(), match { it.longitude == 121.0 && it.latitude == 31.0 }, 1) }
+        verify(exactly = 0) { lifecycle.onOrderEnded(any(), checkoutActor.owner) }
     }
 
     private fun CoroutineScope.scan(bus: AppEventBus, pending: MutableStateFlow<PendingNfcData?> = MutableStateFlow(null), request: suspend () -> LocationRequestResult) =

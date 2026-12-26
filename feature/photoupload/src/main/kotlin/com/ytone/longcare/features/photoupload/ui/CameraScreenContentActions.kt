@@ -26,7 +26,10 @@ import com.ytone.longcare.feature.photoupload.R
 internal fun rememberCameraLocationFailureHandler(): (LocationFailure) -> Unit {
     val context = LocalContext.current
     var showPermissionNotice by remember { mutableStateOf(false) }
-    val permission = rememberLocationPermissionLauncher(onPermissionGranted = {})
+    val permission = rememberLocationPermissionLauncher(
+        onPermissionGranted = {},
+        onPermissionDenied = { Toast.makeText(context, LocationFailure.PERMISSION.messageRes(), Toast.LENGTH_LONG).show() },
+    )
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     fun openSettings(intent: Intent) {
         try {

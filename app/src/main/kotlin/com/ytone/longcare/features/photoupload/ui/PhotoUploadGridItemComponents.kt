@@ -175,7 +175,7 @@ fun ImageTaskItem(
                         maxLines = 1
                     )
                 }
-                if (!isUploading) {
+                if (!isUploading && task.retakeCaptureId == null) {
                     DeleteTaskButton(
                         modifier = Modifier.align(Alignment.TopEnd),
                         onRemove = onRemove

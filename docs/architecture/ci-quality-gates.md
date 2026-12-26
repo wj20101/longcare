@@ -68,6 +68,8 @@ bash scripts/quality/verify_validation_app_isolation.sh .
 
 完整 JVM 集合仍不等于全部硬件或真实业务旅程验收。完整 connected tests 可由 `run_connected_android_tests.sh` 在指定设备执行。测试报告区分执行、缓存、跳过和未执行。
 
+订单照片跨进程回归使用独立的 Core Data 测试包和本机 HTTP 服务。在专用模拟器上安装 `:core:data:assembleDebugAndroidTest` 的产物后，运行 `python3 scripts/quality/verify_photo_process_recovery.py --device emulator-5554 --output build/photo-process-recovery`（替换为实际模拟器序列号）。脚本终止测试包进程，再从新进程验证 JPEG 恢复、待补拍、原图保留和两个业务端点的实际 POST 次数。该测试只使用本地测试订单。
+
 机型设置往返可单独执行 `DeviceCompatibilitySettingsNavigationTest`：从真实弹窗打开系统设置，通过系统返回验证刷新，不修改开关；不支持的厂商项会跳过。`ServiceCountdownRealSettingsTest` 仅供 API 34+ 模拟器显式验证，须传 `-e runRealSettings true` 并逐方法执行，预先满足实际定位、通知及提醒渠道条件，分别准备精确闹钟或全屏提醒缺失状态。外部执行器必须先备份 package/UID app-op，并在 finally 中恢复；精确闹钟撤权可能结束应用进程，不能在尚未退出的 instrumentation 内恢复。普通 CI 冒烟不启用这类会修改系统特殊授权的测试。
 
 `ServiceCountdownBackgroundInitializationTest` 默认使用隔离仓库和记录型 Gateway 验证首次排程与生命周期，不提交护理接口。两个真实闹钟用例须显式传 `-e runRealAlarm true`；空白设备还须传 `-e initializeEmptyDevice true`，只建立并清理本地测试会话，不调用登录接口。测试拒绝覆盖现有排程、提醒或定位恢复记录，验证真实响铃、锁屏自动弹页、约 30 秒停声及通知保留；需可用提醒权限和非静音闹钟音量。安全锁屏恢复时可能需人工解锁，不更改用户 PIN、系统权限或省电策略。

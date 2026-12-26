@@ -1,12 +1,16 @@
 package com.ytone.longcare.data.repository
 
+import com.ytone.longcare.network.interceptor.SinglePostAttempt
+import com.ytone.longcare.domain.location.LocationFacade
 import com.squareup.moshi.Moshi
 import com.ytone.longcare.api.LongCareApiService
 import com.ytone.longcare.common.json.UnitJsonAdapter
 import com.ytone.longcare.common.network.ApiResultCallAdapterFactory
 import com.ytone.longcare.common.network.SessionInvalidationHandler
 import com.ytone.longcare.domain.repository.OrderDetailRepository
+import com.ytone.longcare.model.*
 import com.ytone.longcare.model.result.ApiResult
+import io.mockk.every
 import io.mockk.mockk
 import java.io.Closeable
 import java.net.SocketTimeoutException
@@ -40,7 +44,8 @@ class CheckoutRequestTimeoutTest {
         Fixture(timeoutMillis = 1_500).use { fixture ->
             val result = request(fixture.repository, submit)
             assertTrue(result is ApiResult.Exception)
-            assertTrue((result as ApiResult.Exception).exception is SocketTimeoutException)
+            val exception = (result as ApiResult.Exception).exception
+            assertTrue((if (submit) exception.cause else exception) is SocketTimeoutException)
             assertEquals(0L, fixture.bodyStarted.count)
             assertTrue(fixture.cancelled.await(2, TimeUnit.SECONDS))
             assertTrue(requireNotNull(fixture.call.get()).isCanceled())
@@ -82,7 +87,8 @@ class CheckoutRequestTimeoutTest {
     }
 
     private suspend fun request(repository: OrderRepositoryImpl, submit: Boolean): ApiResult<*> =
-        if (submit) repository.endOrder(1, "test-nfc", listOf(7), emptyList(), emptyList(), emptyList(), "1", "2", 1)
+        if (submit) repository.endOrder(PhotoCheckout("test", OrderKey(1), PhotoAccount("1:2:3", 1), emptyList()),
+            "test-nfc", listOf(7), LocationResult(2.0, 1.0, "test"), 1)
         else repository.checkEndOrder(1, listOf(7))
 
     private fun expectedPath(submit: Boolean) = if (submit) "/V1/Service/EndOrder" else "/V1/Service/CheckEndOrder"
@@ -93,6 +99,12 @@ class CheckoutRequestTimeoutTest {
         val bodyStarted = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
         private val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val attempt = request.tag(SinglePostAttempt::class.java)
+                if (attempt == null) chain.proceed(request) else chain.proceed(request.newBuilder()
+                    .post(attempt.singleUse(requireNotNull(request.body)) {}).build())
+            }
             // Bytes keep arriving well inside readTimeout, but the complete body takes > 6 seconds.
             .readTimeout(1, TimeUnit.SECONDS)
             .eventListener(object : EventListener() {
@@ -113,9 +125,11 @@ class CheckoutRequestTimeoutTest {
                 .addConverterFactory(MoshiConverterFactory.create(Moshi.Builder().add(Unit::class.java, UnitJsonAdapter).build()))
                 .build().create(LongCareApiService::class.java)
             val details = mockk<OrderDetailRepository>()
-            val session = UserSessionTracker()
-            repository = if (timeoutMillis == null) OrderRepositoryImpl(api, details, session)
-                else OrderRepositoryImpl(api, details, timeoutMillis, session)
+            val locations = mockk<LocationFacade> {
+                every { serviceOrderLocationFailure(any()) } returns null
+            }
+            repository = if (timeoutMillis == null) OrderRepositoryImpl(api, details, mockk(relaxed = true), locations, mockk(relaxed = true), UserSessionTracker())
+                else OrderRepositoryImpl(api, details, mockk(relaxed = true), locations, mockk(relaxed = true), timeoutMillis, UserSessionTracker())
         }
 
         override fun close() {

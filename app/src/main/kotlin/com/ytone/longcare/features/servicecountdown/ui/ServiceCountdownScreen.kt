@@ -77,7 +77,7 @@ fun ServiceCountdownScreen(
     var orderStateErrorMessage by remember { mutableStateOf("") }
 
     // 二次确认弹窗状态
-    var showConfirmDialog by remember { mutableStateOf(false) }
+    var confirmOwner by remember { mutableStateOf<String?>(null) }
 
     // 权限相关状态
     var permissionIssue by rememberSaveable(orderKey) { mutableStateOf<ServiceCountdownPermissionIssue?>(null) }
@@ -117,7 +117,6 @@ fun ServiceCountdownScreen(
     }
 
     ServiceCountdownLifecycleEffects(
-        actions = actions,
         orderKey = orderKey,
         projectIdList = projectIdList,
         sharedViewModel = sharedViewModel,
@@ -154,18 +153,22 @@ fun ServiceCountdownScreen(
                 checkingPhotos = true
                 scope.launch {
                     try {
-                        val hasPhotos = countdownViewModel.validatePhotosUploaded(orderKey)
+                        val account = countdownViewModel.checkoutAccountIfReady(orderKey)
                         handleServiceCountdownBottomAction(
                             countdownState = countdownState,
-                            validatePhotosUploaded = { hasPhotos },
+                            photoOwner = account?.owner,
                             photoRequiredMessage = photoRequiredMessage,
-                            onShowToast = context::showShortToast,
-                            onRequireConfirm = { showConfirmDialog = true },
-                            onEndServiceDirectly = {
+                            onPhotosRequired = { message ->
+                                context.showShortToast(message)
+                                actions.onNavigateToPhotoUpload(orderKey)
+                            },
+                            onRequireConfirm = { owner -> confirmOwner = owner },
+                            onEndServiceDirectly = { owner ->
                                 handleEndService(
                                     orderKey = orderKey,
                                     projectIdList = projectIdList,
                                     actions = actions,
+                                    photoOwner = owner,
                                     endType = 1
                                 )
                             }
@@ -188,8 +191,8 @@ fun ServiceCountdownScreen(
         onDismissPermissionDialog = {
             permissionIssue = null
         },
-        showConfirmDialog = showConfirmDialog,
-        onDismissConfirmDialog = { showConfirmDialog = false },
+        confirmOwner = confirmOwner,
+        onDismissConfirmDialog = { confirmOwner = null },
         showOrderStateErrorDialog = showOrderStateErrorDialog,
         orderStateErrorMessage = orderStateErrorMessage,
         onDismissOrderStateErrorDialog = { showOrderStateErrorDialog = false },

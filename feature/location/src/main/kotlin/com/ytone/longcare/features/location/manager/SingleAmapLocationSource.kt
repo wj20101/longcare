@@ -80,7 +80,7 @@ class SingleAmapLocationSource @Inject constructor(
                                 else -> LocationAcquisition.Failure(LocationFailure.QUALITY, sample)
                             }
                         } else {
-                            LocationAcquisition.Failure(locationFailure(location?.errorCode), location?.toSample(requestId))
+                            LocationAcquisition.Failure(locationFailure(location), location?.toSample(requestId))
                         }
                         continuation.resume(result)
                     }

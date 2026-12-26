@@ -2,7 +2,9 @@ package com.ytone.longcare.features.nfc.vm
 
 import com.ytone.longcare.common.utils.logE
 import com.ytone.longcare.domain.repository.OrderDetailRepository
-import com.ytone.longcare.domain.repository.OrderImageRepository
+import com.ytone.longcare.domain.repository.OrderPhotoCheckout
+import com.ytone.longcare.domain.order.ServiceOrderLifecycle
+import com.ytone.longcare.model.PhotoAccount
 import com.ytone.longcare.features.servicecountdown.domain.ServiceCountdownSystemGateway
 import com.ytone.longcare.model.OrderKey
 import com.ytone.longcare.navigation.EndOderInfo
@@ -13,7 +15,7 @@ import kotlinx.coroutines.withContext
 
 internal class NfcOrderCompletionDelegate(
     private val unifiedOrderRepository: OrderDetailRepository,
-    private val imageRepository: OrderImageRepository,
+    private val checkouts: OrderPhotoCheckout,
     private val serviceCountdownSystemGateway: ServiceCountdownSystemGateway,
 ) {
 
@@ -44,14 +46,14 @@ internal class NfcOrderCompletionDelegate(
         )
     }
 
-    suspend fun cleanupResources(orderKey: OrderKey): Boolean = withContext(NonCancellable) {
-        try {
-            serviceCountdownSystemGateway.cancelCountdownAlarmForOrder(orderKey)
+    fun isCurrent(account: PhotoAccount) = checkouts.currentAccount() == account
 
-            // 服务端已确认结束，完成本地清理后再发布成功，不能随页面退出取消。
-            unifiedOrderRepository.endLocalService(orderKey)
-            unifiedOrderRepository.updateSelectedProjects(orderKey, emptyList())
-            imageRepository.deleteImagesByOrderId(orderKey)
+    suspend fun complete(orderKey: OrderKey, account: PhotoAccount, lifecycle: ServiceOrderLifecycle): Boolean = withContext(NonCancellable) {
+        try {
+            if (!isCurrent(account)) return@withContext false
+            lifecycle.onOrderEnded(orderKey.orderId, account.owner)
+            serviceCountdownSystemGateway.cancelCountdownAlarmForOrder(orderKey, account.owner)
+            unifiedOrderRepository.finishCheckoutLocally(orderKey, account)
             true
         } catch (e: CancellationException) {
             throw e

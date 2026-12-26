@@ -348,7 +348,8 @@ class CountdownNotificationManager @Inject constructor(
     }
 
     @Synchronized
-    fun cancelCountdownAlarmForOrder(orderKey: OrderKey) {
+    fun cancelCountdownAlarmForOrder(orderKey: OrderKey, expectedOwner: String? = null) {
+        if (expectedOwner != null && prefs.getString(KEY_ALARM_OWNER, null) != expectedOwner) return
         if (activeOrderKey() == orderKey) clearAlarm()
     }
 

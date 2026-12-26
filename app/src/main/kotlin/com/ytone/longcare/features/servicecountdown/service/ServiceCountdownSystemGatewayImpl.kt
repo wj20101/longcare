@@ -33,7 +33,7 @@ class ServiceCountdownSystemGatewayImpl @Inject constructor(
         )
     }
 
-    override fun cancelCountdownAlarmForOrder(orderKey: OrderKey) {
-        countdownNotificationManager.cancelCountdownAlarmForOrder(orderKey)
+    override fun cancelCountdownAlarmForOrder(orderKey: OrderKey, expectedOwner: String?) {
+        countdownNotificationManager.cancelCountdownAlarmForOrder(orderKey, expectedOwner)
     }
 }

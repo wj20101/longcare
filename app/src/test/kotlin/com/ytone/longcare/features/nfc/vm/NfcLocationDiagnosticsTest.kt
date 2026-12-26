@@ -139,7 +139,7 @@ class NfcLocationDiagnosticsTest {
         coEvery { orders.checkOrder(any(), any(), any(), any()) } returns ApiResult.Success(Unit)
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
         var ageWhenSubmitted = 0L
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } coAnswers {
             ageWhenSubmitted = System.currentTimeMillis() - endSample.locationTime
             // Network latency must not be presented as sample age at submission.
             withContext(Dispatchers.Default) { delay(100) }
@@ -147,13 +147,12 @@ class NfcLocationDiagnosticsTest {
         }
         val state = MutableStateFlow<NfcSignInUiState>(NfcSignInUiState.Initial)
         val delegate = NfcOrderWorkflowDelegate(facade, mockk(), mockk(), orders,
-            mockk(), nfcTestImageRepository(), mockk(), state, NfcUserMessages("network", "detail", "bind", "unavailable"))
+            mockk(), readyCheckouts(), mockk(), state, NfcUserMessages("network", "detail", "bind", "unavailable"), this)
         delegate.startOrder(key, "tag", sample)
-        delegate.endOrder(key, "tag", emptyList(), emptyList(), emptyList(), requestLocation = { LocationRequestResult.Coordinates(endSample) })
+        delegate.endOrder(key, "tag", listOf(7), checkoutActor, requestLocation = { LocationRequestResult.Coordinates(endSample) })
         coVerify(exactly = 1) { orders.checkOrder(key.orderId, "tag", sample.longitude.toString(), sample.latitude.toString()) }
         coVerify(exactly = 1) {
-            orders.endOrder(key.orderId, "tag", emptyList(), listOf("before"), listOf("middle"), listOf("after"),
-                endSample.longitude.toString(), endSample.latitude.toString(), 1)
+            orders.endOrder(testCheckout(key), "tag", listOf(7), endSample, 1)
         }
         assertEquals("超出签到范围", (state.value as NfcSignInUiState.Error).message)
         val start = reports.single { it.fields["eventCode"] == "nfc_location_submit_success" }.fields
@@ -181,11 +180,11 @@ class NfcLocationDiagnosticsTest {
             every { CrashReportGateway.userId } returns "456"
             ApiResult.Success(Unit)
         }
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } coAnswers {
             elapsed += 4_000
             ApiResult.Success(EndOrderResultModel(60))
         }
-        checkout(orders).endOrder(key, "tag", emptyList(), emptyList(), emptyList(), requestLocation = {
+        checkout(orders).endOrder(key, "tag", listOf(7), checkoutActor, requestLocation = {
             elapsed += 30_000
             LocationRequestResult.Coordinates(sample)
         })
@@ -209,9 +208,9 @@ class NfcLocationDiagnosticsTest {
     @Test fun `location failure and retry each upload one result with distinct attempt identities`() = runTest {
         val orders = mockk<OrderRepository>()
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
         val delegate = checkout(orders)
-        delegate.endOrder(key, "tag", emptyList(), emptyList(), emptyList(), requestLocation = {
+        delegate.endOrder(key, "tag", listOf(7), checkoutActor, requestLocation = {
             LocationRequestResult.Error("failed", reason = LocationFailure.NETWORK, location = sample.copy(errorCode = 4))
         })
         assertTrue(delegate.hasPendingEndLocation)
@@ -234,14 +233,14 @@ class NfcLocationDiagnosticsTest {
     @Test fun `checkout precheck failure is distinct from location or submit failure`() = runTest {
         val orders = mockk<OrderRepository>()
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Failure(4002, "cannot checkout")
-        checkout(orders).endOrder(key, "tag", emptyList(), emptyList(), emptyList(), requestLocation = { error("must not locate") })
+        checkout(orders).endOrder(key, "tag", listOf(7), checkoutActor, requestLocation = { error("must not locate") })
         val fields = reports.single().fields
         assertEquals("check", fields["stage"])
         assertEquals("api_failure", fields["outcome"])
         assertEquals("4002", fields["failureCode"])
         assertFalse(fields.containsKey("locationMs"))
         assertFalse(fields.containsKey("submitMs"))
-        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `checkout cancellation propagates without remote failure and clears no retry data`() = runTest {
@@ -250,26 +249,26 @@ class NfcLocationDiagnosticsTest {
         val delegate = checkout(orders)
         val cancellation = CancellationException("user left")
         try {
-            delegate.endOrder(key, "tag", emptyList(), emptyList(), emptyList(), requestLocation = { throw cancellation })
+            delegate.endOrder(key, "tag", listOf(7), checkoutActor, requestLocation = { throw cancellation })
             fail("Cancellation must propagate")
         } catch (actual: CancellationException) {
             assertSame(cancellation, actual)
         }
         assertTrue(reports.isEmpty())
-        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `checkout permission wait is an info outcome with no API submit`() = runTest {
         val orders = mockk<OrderRepository>()
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
         val delegate = checkout(orders)
-        delegate.endOrder(key, "tag", emptyList(), emptyList(), emptyList(), requestLocation = { LocationRequestResult.PermissionRequired })
+        delegate.endOrder(key, "tag", listOf(7), checkoutActor, requestLocation = { LocationRequestResult.PermissionRequired })
         val fields = reports.single().fields
         assertEquals("INFO", fields["level"])
         assertEquals("permission_required", fields["outcome"])
         assertEquals("location", fields["stage"])
         assertTrue(delegate.hasPendingEndLocation)
-        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `confirmation wait is not counted as a slow SDK request or repeated precheck`() = runTest {
@@ -280,11 +279,11 @@ class NfcLocationDiagnosticsTest {
             elapsed += 100
             ApiResult.Failure(3005, "confirmation")
         }
-        coEvery { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
+        coEvery { orders.endOrder(any(), any(), any(), any(), any()) } returns ApiResult.Success(EndOrderResultModel(60))
         val delegate = checkout(orders)
-        delegate.endOrder(key, "tag", emptyList(), emptyList(), emptyList(), requestLocation = { error("must wait for user") })
+        delegate.endOrder(key, "tag", listOf(7), checkoutActor, requestLocation = { error("must wait for user") })
         elapsed += 600_000
-        delegate.confirmEndOrder(EndOrderParams(key, "tag", emptyList(), emptyList(), emptyList(), emptyList(), 1), requestLocation = {
+        delegate.confirmEndOrder(EndOrderParams(key, "tag", listOf(7), checkoutActor, 1), requestLocation = {
             elapsed += 2_000
             LocationRequestResult.Coordinates(sample)
         })
@@ -306,7 +305,7 @@ class NfcLocationDiagnosticsTest {
         val failure = IllegalStateException("repository failed")
         coEvery { orders.checkEndOrder(any(), any()) } throws failure
         try {
-            checkout(orders).endOrder(key, "tag", emptyList(), emptyList(), emptyList())
+            checkout(orders).endOrder(key, "tag", listOf(7), checkoutActor)
             fail("Unexpected errors must keep existing propagation")
         } catch (actual: IllegalStateException) {
             assertSame(failure, actual)
@@ -319,7 +318,7 @@ class NfcLocationDiagnosticsTest {
     @Test fun `unexpected location exception keeps original evidence in the single checkout result`() = runTest {
         val orders = mockk<OrderRepository>()
         coEvery { orders.checkEndOrder(any(), any()) } returns ApiResult.Success(Unit)
-        checkout(orders).endOrder(key, "tag", emptyList(), emptyList(), emptyList(), requestLocation = {
+        checkout(orders).endOrder(key, "tag", listOf(7), checkoutActor, requestLocation = {
             throw IllegalStateException("SDK bridge unavailable")
         })
         val fields = reports.single().fields
@@ -327,13 +326,13 @@ class NfcLocationDiagnosticsTest {
         assertEquals("UNAVAILABLE", fields["reason"])
         assertEquals("location", fields["stage"])
         assertEquals(IllegalStateException::class.java.name, fields["errorType"])
-        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { orders.endOrder(any(), any(), any(), any(), any()) }
     }
 
-    private fun checkout(orders: OrderRepository): NfcOrderWorkflowDelegate = NfcOrderWorkflowDelegate(
+    private fun kotlinx.coroutines.CoroutineScope.checkout(orders: OrderRepository): NfcOrderWorkflowDelegate = NfcOrderWorkflowDelegate(
         mockk { every { serviceOrderLocationFailure(any()) } returns null },
         mockk(relaxed = true), mockk(relaxed = true), orders, mockk(relaxed = true),
-        nfcTestImageRepository(), mockk(relaxed = true), MutableStateFlow(NfcSignInUiState.Initial),
-        NfcUserMessages("network", "detail", "bind", "unavailable"),
+        readyCheckouts(), mockk(relaxed = true), MutableStateFlow(NfcSignInUiState.Initial),
+        NfcUserMessages("network", "detail", "bind", "unavailable"), this,
     )
 }

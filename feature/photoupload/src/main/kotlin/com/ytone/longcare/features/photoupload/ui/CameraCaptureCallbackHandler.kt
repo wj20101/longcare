@@ -1,5 +1,10 @@
 package com.ytone.longcare.features.photoupload.ui
 
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
+import com.ytone.longcare.domain.repository.OrderPhotoOutput
 import android.content.Context
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -19,25 +24,43 @@ internal suspend fun LifecycleCameraController.saveLocatedImage(
     viewModel: CameraViewModel,
     prepareWatermark: () -> Boolean,
     onDispatched: () -> Unit,
+    output: OrderPhotoOutput? = null,
     onLocationFailure: (LocationFailure) -> Unit,
 ): CaptureStamp? {
     val options = ImageCapture.OutputFileOptions.Builder(file).build()
     val executor = ContextCompat.getMainExecutor(context)
-    val stamp = viewModel.shutterStamp(prepareWatermark, onLocationFailure) ?: return null
-    suspendCancellableCoroutine<Unit> { continuation ->
-        val callback = object : ImageCapture.OnImageSavedCallback {
-            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                if (continuation.isActive) continuation.resume(Unit) else file.delete()
-            }
-
-            override fun onError(exception: ImageCaptureException) {
-                if (continuation.isActive) continuation.resumeWithException(exception) else file.delete()
+    val prepared = viewModel.shutterStamp(prepareWatermark, onLocationFailure) ?: return null
+    var dispatched = false
+    try {
+        // Room may suspend. Recheck freshness and session at the actual CameraX dispatch boundary.
+        val stamp = if (output == null) prepared else {
+            output.markShutter()
+            currentCoroutineContext().ensureActive()
+            viewModel.checkedStamp(prepared.location) ?: run {
+                onLocationFailure(LocationFailure.QUALITY)
+                return null
             }
         }
-        if (!continuation.isActive) return@suspendCancellableCoroutine
-        viewModel.ensureCameraSession()
-        takePicture(options, executor, callback)
-        onDispatched()
+        suspendCancellableCoroutine<Unit> { continuation ->
+            val callback = object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    if (continuation.isActive) continuation.resume(Unit) else if (output == null) file.delete()
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    if (continuation.isActive) continuation.resumeWithException(exception) else if (output == null) file.delete()
+                }
+            }
+            if (!continuation.isActive) return@suspendCancellableCoroutine
+            viewModel.ensureCameraSession()
+            takePicture(options, executor, callback)
+            dispatched = true
+            onDispatched()
+        }
+        return stamp
+    } finally {
+        if (!dispatched && output != null) {
+            withContext(NonCancellable) { output.cancelUnfiredShutter() }
+        }
     }
-    return stamp
 }

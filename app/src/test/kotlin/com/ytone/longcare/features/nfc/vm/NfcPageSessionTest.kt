@@ -35,7 +35,7 @@ class NfcPageSessionTest {
         coEvery { orders.checkOrder(any(), any(), any(), any()) } returns ApiResult.Success(Unit)
         vm = NfcWorkflowViewModel(orders, mockk(relaxed = true), bus, mockk(relaxed = true),
             mockk<LocationFacade> { every { serviceOrderLocationFailure(any()) } returns null },
-            details, nfcTestImageRepository(), mockk(relaxed = true),
+            details, readyCheckouts(), mockk(relaxed = true),
             mockk { every { isNfcSupported() } returns true },
             mockk<ResourceTextResolver> { every { text(any()) } returns "message" })
     }

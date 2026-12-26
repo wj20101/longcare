@@ -449,6 +449,7 @@ class ServiceCountdownBackgroundInitializationTest {
         override suspend fun startLocalService(orderKey: OrderKey, startedAt: ServiceTimeSnapshot) { localStarts++ }
         override fun getCachedOrderInfo(orderKey: OrderKey): ServiceOrderInfoModel? = null
         override suspend fun getSelectedProjectIds(orderKey: OrderKey) = listOf(PROJECT_ID)
+        override suspend fun finishCheckoutLocally(orderKey: OrderKey, account: com.ytone.longcare.model.PhotoAccount) = Unit
         override suspend fun updateSelectedProjects(orderKey: OrderKey, selectedProjectIds: List<Int>) = Unit
         override suspend fun endLocalService(orderKey: OrderKey) = Unit
         override suspend fun updateFaceVerification(orderKey: OrderKey, completed: Boolean) = Unit
@@ -464,8 +465,8 @@ class ServiceCountdownBackgroundInitializationTest {
             realGateway?.scheduleCountdownAlarm(orderKey, serviceName, deadline)
             scheduled += ScheduledAlarm(orderKey, serviceName, deadline.wallTimeMillis)
         }
-        override fun cancelCountdownAlarmForOrder(orderKey: OrderKey) {
-            realGateway?.cancelCountdownAlarmForOrder(orderKey)
+        override fun cancelCountdownAlarmForOrder(orderKey: OrderKey, expectedOwner: String?) {
+            realGateway?.cancelCountdownAlarmForOrder(orderKey, expectedOwner)
         }
     }
 
@@ -492,16 +493,16 @@ class ServiceCountdownBackgroundInitializationTest {
         override fun prepareOrderStart(orderId: Long) = Unit
         override fun cancelOrderPreparation(orderId: Long) = Unit
         override fun onOrderStarted(orderId: Long) = Unit
-        override fun onOrderEnded(orderId: Long) = Unit
+        override fun onOrderEnded(orderId: Long, expectedOwner: String?) = Unit
     }
 
     private object NoImages : OrderImageRepository {
+        override suspend fun resumePendingRemovals() = Unit
+        override suspend fun recordedPhotoOrder(orderId: Long): OrderKey? = null
         override suspend fun getImagesByOrderId(orderKey: OrderKey) = emptyList<OrderImageEntity>()
-        override suspend fun addImage(orderKey: OrderKey, imageType: ImageType, localUri: String, localPath: String?): Long =
-            error("countdown lifecycle must not upload images")
-        override suspend fun markAsSuccess(imageId: Long, cloudKey: String) = Unit
-        override suspend fun deleteImage(imageId: Long) = Unit
-        override suspend fun deleteImagesByOrderId(orderKey: OrderKey) = Unit
+        override fun observeImagesByOrderId(orderKey: OrderKey) = kotlinx.coroutines.flow.flowOf(emptyList<OrderImageEntity>())
+        override suspend fun checkoutAccountIfReady(order: OrderKey): com.ytone.longcare.model.PhotoAccount? = null
+        override suspend fun deleteImage(order: OrderKey, imageId: Long) = Unit
     }
 
     private companion object {

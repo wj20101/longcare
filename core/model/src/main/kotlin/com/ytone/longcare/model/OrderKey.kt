@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
  * 3. 统一入口：所有Repository和ViewModel使用同一模型
  * 
  * @param orderId 订单ID
- * @param planId 计划ID，默认值为0，未来版本可能有意义
+ * @param planId 护理计划 ID。旧入口的缺省值 0 无法标识具体计划。
  */
 @Serializable
 data class OrderKey(

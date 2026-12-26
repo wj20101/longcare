@@ -44,7 +44,7 @@ class CameraViewModelTest {
         coEvery { branding.getSyLogoImg() } returns "logo"
         val sessions = mockk<UserSessionRepository>()
         every { sessions.sessionSnapshot } returns session
-        camera = CameraViewModel(branding, facade, mockk(), sessions)
+        camera = CameraViewModel(branding, facade, mockk(), sessions, mockk())
     }
 
     private suspend fun shutterStamp(onFailure: (LocationFailure) -> Unit) =

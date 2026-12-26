@@ -6,7 +6,23 @@ import com.ytone.longcare.model.EndOrderParamModel
 import com.ytone.longcare.model.OrderListParamModel
 import com.ytone.longcare.model.OrderKey
 import com.ytone.longcare.model.StarOrderParamModel
-import com.ytone.longcare.model.UpUserStartImgParamModel
+import com.ytone.longcare.model.ElderBindingResult
+import com.ytone.longcare.model.UserSessionSnapshot
+import com.ytone.longcare.domain.location.LocationFacade
+import com.ytone.longcare.domain.repository.OrderPhotoStore
+import com.ytone.longcare.model.OrderImageEntity
+import com.ytone.longcare.domain.repository.OrderPhotoCheckout
+import com.ytone.longcare.domain.repository.UnconfirmedCheckout
+import com.ytone.longcare.domain.repository.CheckoutLocationRejected
+import com.ytone.longcare.model.PhotoCheckout
+import com.ytone.longcare.model.ImageType
+import com.ytone.longcare.model.LocationResult
+import com.ytone.longcare.model.CheckoutReceipt
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import com.ytone.longcare.network.interceptor.SinglePostAttempt
 import com.ytone.longcare.model.BindLocationParamModel
 import com.ytone.longcare.model.CheckEndOrderParamModel
 import com.ytone.longcare.model.OrderStateParamModel
@@ -15,6 +31,7 @@ import com.ytone.longcare.model.TodayServiceOrderModel
 import com.ytone.longcare.model.ServiceOrderModel
 import com.ytone.longcare.model.ServiceOrderInfoModel
 import com.ytone.longcare.model.EndOrderResultModel
+import com.ytone.longcare.model.result.SessionInvalidationCode
 import com.ytone.longcare.model.result.ApiResult
 import com.ytone.longcare.domain.order.OrderRepository
 import com.ytone.longcare.domain.repository.OrderDetailRepository
@@ -23,15 +40,29 @@ import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val INVALID_PARAMETERS = 2001
+
+internal fun ApiResult.Failure.definitelyRejected() =
+    code == INVALID_PARAMETERS || SessionInvalidationCode.requiresLogout(code)
+
 @Singleton
 class OrderRepositoryImpl internal constructor(
     private val apiService: LongCareApiService,
     private val orderDetails: OrderDetailRepository,
+    private val checkouts: OrderPhotoCheckout,
+    private val locations: LocationFacade,
+    private val photos: OrderPhotoStore,
     private val checkoutTimeoutMillis: Long,
     private val session: UserSessionTracker,
 ) : OrderRepository {
-    @Inject constructor(apiService: LongCareApiService, orderDetails: OrderDetailRepository, session: UserSessionTracker) :
-        this(apiService, orderDetails, 30_000L, session)
+    @Inject constructor(
+        apiService: LongCareApiService,
+        orderDetails: OrderDetailRepository,
+        checkouts: OrderPhotoCheckout,
+        locations: LocationFacade,
+        photos: OrderPhotoStore,
+        session: UserSessionTracker,
+    ) : this(apiService, orderDetails, checkouts, locations, photos, 30_000L, session)
 
     // Only our own deadline is mapped; parent cancellation still cancels Retrofit and propagates.
     // An EndOrder timeout has an unknown server outcome: never replay it or report success here.
@@ -81,41 +112,66 @@ class OrderRepositoryImpl internal constructor(
             )
         )
 
+    private val elderSubmission = ElderPhotoSubmission(apiService, photos)
+
     override suspend fun upUserStartImg(
-        orderId: Long,
-        userImgList: List<String>,
-    ): ApiResult<Unit> =
-        apiService.upUserStartImg(
-            UpUserStartImgParamModel(
-                orderId = orderId,
-                userImgList = userImgList,
-            )
-        )
+        photo: OrderImageEntity, key: String, session: UserSessionSnapshot, retryRejected: Boolean,
+    ): ElderBindingResult = elderSubmission.submit(photo, key, session, retryRejected)
 
     override suspend fun endOrder(
-        orderId: Long,
-        nfcDeviceId: String,
-        projectIdList: List<Int>,
-        beginImgList: List<String>,
-        centerImgList: List<String>,
-        endImageList: List<String>,
-        longitude: String,
-        latitude: String,
-        endType: Int
-    ): ApiResult<EndOrderResultModel> = checkoutRequest {
-        apiService.endOrder(
-            EndOrderParamModel(
-                orderId = orderId,
-                nfc = nfcDeviceId,
-                longitude = longitude,
-                latitude = latitude,
-                porjectIdList = projectIdList,
-                beginImgList = beginImgList,
-                centerImgList = centerImgList,
-                endImgList = endImageList,
-                endType = endType,
-            )
+        checkout: PhotoCheckout, nfcDeviceId: String, projectIdList: List<Int>,
+        location: LocationResult, endType: Int,
+    ): ApiResult<EndOrderResultModel> {
+        val attempt = SinglePostAttempt(checkout.account.owner, checkout.account.generation,
+            validateBeforeBytes = {
+                locations.serviceOrderLocationFailure(location)?.let { throw CheckoutLocationRejected(it) }
+            },
+            recordSending = { checkouts.startSending(checkout) },
         )
+        var receipt: CheckoutReceipt? = null
+        try {
+            currentCoroutineContext().ensureActive()
+            locations.serviceOrderLocationFailure(location)?.let {
+                return ApiResult.Exception(CheckoutLocationRejected(it))
+            }
+            val result = checkoutRequest {
+                apiService.endOrder(EndOrderParamModel(
+                    orderId = checkout.order.orderId, nfc = nfcDeviceId, porjectIdList = projectIdList,
+                    longitude = location.longitude.toString(), latitude = location.latitude.toString(),
+                    beginImgList = checkout.keys(ImageType.BEFORE_CARE),
+                    centerImgList = checkout.keys(ImageType.CENTER_CARE),
+                    endImgList = checkout.keys(ImageType.AFTER_CARE), endType = endType,
+                ), attempt)
+            }
+            val sent = attempt.closeForWrites()
+            if (!sent) {
+                val failure = attempt.writeFailure
+                return when {
+                    failure != null -> ApiResult.Exception(failure)
+                    result is ApiResult.Success -> ApiResult.Exception(IllegalStateException("Checkout body was not written"))
+                    else -> result
+                }
+            }
+            receipt = when {
+                result is ApiResult.Success -> CheckoutReceipt.Confirmed(result.data.trueServiceTime)
+                result is ApiResult.Failure && result.definitelyRejected() -> CheckoutReceipt.UnsentOrRejected
+                else -> CheckoutReceipt.Unknown
+            }
+            return if (receipt == CheckoutReceipt.Unknown) {
+                ApiResult.Exception(UnconfirmedCheckout((result as? ApiResult.Exception)?.exception))
+            } else result
+        } finally {
+            withContext(NonCancellable) {
+                val sent = attempt.closeForWrites()
+                if (attempt.recordedSending) {
+                    val outcome = receipt ?: if (sent) CheckoutReceipt.Unknown else CheckoutReceipt.UnsentOrRejected
+                    checkouts.settle(checkout, outcome)
+                } else {
+                    // A losing or cancelled writer may only release its still-unwritten preparation.
+                    checkouts.releasePreparation(checkout)
+                }
+            }
+        }
     }
 
     override suspend fun bindLocation(

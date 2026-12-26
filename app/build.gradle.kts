@@ -269,6 +269,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
     testImplementation(libs.robolectric)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.room.runtime)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.work.testing)
     testImplementation(libs.androidx.datastore.preferences)

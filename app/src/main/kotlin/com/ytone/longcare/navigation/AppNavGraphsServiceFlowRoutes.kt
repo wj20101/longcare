@@ -51,6 +51,7 @@ internal fun AppEntryProviderBuilder.registerNfcSignInRoute(navController: AppNa
         val route = backStackEntry.route<NfcSignInRoute>()
         NfcWorkflowScreen(
             actions = NfcWorkflowActions(
+                onNavigateToPhotoUpload = { navController.navigateToPhotoUpload(it) },
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateHomeAndClearStack = { navController.navigateToHomeAndClearStack() },
                 onNavigateToIdentification = { orderKey ->
@@ -108,6 +109,7 @@ internal fun AppEntryProviderBuilder.registerEndServiceSelectionRoute(navControl
         val route = backStackEntry.route<EndServiceSelectionRoute>()
         EndServiceSelectionScreen(
             actions = EndServiceSelectionActions(
+                onNavigateToPhotoUpload = { navController.navigateToPhotoUpload(it) },
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateToNfcSignInForEndOrder = { orderKey, params ->
                     navController.navigateToNfcSignInForEndOrder(orderKey, params)
@@ -115,7 +117,8 @@ internal fun AppEntryProviderBuilder.registerEndServiceSelectionRoute(navControl
             ),
             orderKey = route.orderParams.toOrderKey(),
             endType = route.endType,
-            initialProjectIdList = route.initialProjectIdList
+            initialProjectIdList = route.initialProjectIdList,
+            photoOwner = route.photoOwner
         )
     }
 }

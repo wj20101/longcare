@@ -3,7 +3,9 @@ package com.ytone.longcare.common.image
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.net.Uri
 import androidx.core.graphics.createBitmap
 import androidx.exifinterface.media.ExifInterface
@@ -12,7 +14,12 @@ import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -22,6 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UnifiedImagePipelineTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
@@ -103,7 +111,6 @@ class UnifiedImagePipelineTest {
                         watermarkBitmap = watermark,
                         watermarkStartPx = 20f,
                         watermarkBottomPx = 20f,
-                        mirrorHorizontally = false,
                     )
                 )
             val decoded = BitmapFactory.decodeFile(output.absolutePath)
@@ -156,7 +163,6 @@ class UnifiedImagePipelineTest {
                                 watermarkBitmap = watermark,
                                 watermarkStartPx = 0f,
                                 watermarkBottomPx = 0f,
-                                mirrorHorizontally = false,
                             ),
                         policy = impossibleOutputPolicy,
                     )
@@ -167,6 +173,73 @@ class UnifiedImagePipelineTest {
             assertThat(watermark.isRecycled).isTrue()
             source.recycle()
         }
+
+    @Test
+    fun `oversized watermark fits within small photo with both corners visible`() = runTest {
+        val pipeline = UnifiedImagePipeline(context, StandardTestDispatcher(testScheduler))
+        val source = solidBitmap(160, 120, Color.WHITE)
+        val temporary = File.createTempFile("small-capture-", ".jpg", context.cacheDir)
+        temporary.outputStream().use { source.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        source.recycle()
+        val stamp = solidBitmap(240, 160, Color.RED)
+        Canvas(stamp).drawRect(192f, 112f, 240f, 160f, Paint().apply { color = Color.BLUE })
+        val photo = pipeline.processWatermarkedCapture(WatermarkedCaptureRequest(temporary, stamp, 20f, 10f))
+        val jpeg = BitmapFactory.decodeFile(photo.absolutePath)
+        val first = jpeg.getPixel(25, 35)
+        val last = jpeg.getPixel(133, 103)
+        assertThat(Color.red(first)).isGreaterThan(220)
+        assertThat(Color.blue(first)).isLessThan(40)
+        assertThat(Color.blue(last)).isGreaterThan(220)
+        assertThat(Color.red(last)).isLessThan(40)
+        assertThat(Color.green(jpeg.getPixel(153, 115))).isGreaterThan(220)
+        jpeg.recycle()
+        pipeline.deleteManagedImage(Uri.fromFile(photo))
+    }
+
+    @Test
+    fun `pause after JPEG commit but before caller resumes cleans up the undelivered photo`() {
+        val caller = QueuedDispatcher()
+        val worker = QueuedDispatcher()
+        val scope = CoroutineScope(caller)
+        val pipeline = UnifiedImagePipeline(context, worker)
+        val before = pipeline.listManagedImages(ManagedImagePurpose.WATERMARKED_PHOTO).toSet()
+        val input = File.createTempFile("cancelled-capture-", ".jpg", context.cacheDir)
+        val source = solidBitmap(320, 240, Color.WHITE)
+        input.outputStream().use { source.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        source.recycle()
+        val stamp = solidBitmap(40, 30, Color.BLUE)
+        var received: File? = null
+        val capture = scope.launch {
+            received = pipeline.processWatermarkedCapture(WatermarkedCaptureRequest(input, stamp, 0f, 0f))
+        }
+        try {
+            caller.drain()
+            worker.drain()
+            val committed = pipeline.listManagedImages(ManagedImagePurpose.WATERMARKED_PHOTO).toSet() - before
+            assertThat(committed).hasSize(1)
+            capture.cancel()
+            caller.drain()
+            worker.drain()
+            caller.drain()
+            assertThat(capture.isCancelled && capture.isCompleted).isTrue()
+            assertThat(received).isNull()
+            assertThat(File(committed.single()).exists()).isFalse()
+            assertThat(input.exists()).isFalse()
+            assertThat(stamp.isRecycled).isTrue()
+        } finally {
+            scope.cancel()
+            (pipeline.listManagedImages(ManagedImagePurpose.WATERMARKED_PHOTO).toSet() - before)
+                .forEach { File(it).delete() }
+        }
+    }
+
+    private class QueuedDispatcher : CoroutineDispatcher() {
+        private val queue = ArrayDeque<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) { queue.addLast(block) }
+        fun drain() {
+            while (queue.isNotEmpty()) queue.removeFirst().run()
+        }
+    }
 
     private fun solidBitmap(
         width: Int,

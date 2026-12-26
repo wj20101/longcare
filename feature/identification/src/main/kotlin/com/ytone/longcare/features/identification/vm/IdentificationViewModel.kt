@@ -1,13 +1,12 @@
 package com.ytone.longcare.features.identification.vm
 
-import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ytone.longcare.common.faceauth.FaceSdkEvent
 import com.ytone.longcare.common.text.ResourceTextResolver
 import com.ytone.longcare.common.utils.logE
 import com.ytone.longcare.domain.faceauth.FaceVerificationConfigProvider
-import com.ytone.longcare.domain.faceauth.model.FaceVerificationRequest
 import com.ytone.longcare.domain.faceauth.model.FaceVerifyError
 import com.ytone.longcare.domain.repository.OrderDetailRepository
 import com.ytone.longcare.domain.repository.SessionState
@@ -20,8 +19,9 @@ import com.ytone.longcare.features.identification.domain.VerifyServicePersonUseC
 import com.ytone.longcare.features.identification.tracker.FaceVerificationEventTracker
 import com.ytone.longcare.features.identification.tracker.FaceVerificationEventTracker.EventType
 import com.ytone.longcare.model.OrderKey
+import com.ytone.longcare.model.PhotoAccount
 import com.ytone.longcare.model.User
-import com.ytone.longcare.model.WatermarkData
+import com.ytone.longcare.model.photoAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -37,10 +37,14 @@ class IdentificationViewModel @Inject constructor(
     private val unifiedOrderRepository: OrderDetailRepository,
     private val faceDataSource: IdentificationFaceDataSource,
     private val verifyServicePersonUseCase: VerifyServicePersonUseCase,
-    private val uploadElderPhotoUseCase: UploadElderPhotoUseCase,
+    uploadElderPhotoUseCase: UploadElderPhotoUseCase,
     private val setupFaceUseCase: SetupFaceUseCase,
     private val textResolver: ResourceTextResolver,
+    savedState: SavedStateHandle,
 ) : ViewModel() {
+    // A durable elder-photo receipt only proves the elder step. Staff verification belongs
+    // to this navigation entry and login, and must never be reconstructed from that receipt.
+    private var verifiedStaff: PhotoAccount? = null
     private val _identificationState = MutableStateFlow(IdentificationState.INITIAL)
     val identificationState: StateFlow<IdentificationState> = _identificationState.asStateFlow()
     private val _faceVerificationState = MutableStateFlow<FaceVerificationState>(FaceVerificationState.Idle)
@@ -49,8 +53,10 @@ class IdentificationViewModel @Inject constructor(
     private val _currentVerificationType = MutableStateFlow<VerificationType?>(null)
     val currentVerificationType: StateFlow<VerificationType?> = _currentVerificationType.asStateFlow()
 
-    private val _photoUploadState = MutableStateFlow<PhotoUploadState>(PhotoUploadState.Initial)
-    val photoUploadState: StateFlow<PhotoUploadState> = _photoUploadState.asStateFlow()
+    private val elderPhotos = IdentificationElderPhotoFlow(
+        viewModelScope, uploadElderPhotoUseCase, userSessionRepository, savedState, textResolver, ::setElderVerified, ::showShortMessage,
+    )
+    val photoUploadState = elderPhotos.state
 
     private val _faceSetupState = MutableStateFlow<FaceSetupState>(FaceSetupState.Initial)
     val faceSetupState: StateFlow<FaceSetupState> = _faceSetupState.asStateFlow()
@@ -159,19 +165,13 @@ class IdentificationViewModel @Inject constructor(
             userId = userId,
             verificationType = verificationType,
             beginVerification = ::beginVerification,
-            startVerificationWithRequest = ::startFaceVerificationWithDefaultCallback,
+            startVerificationWithRequest = faceSdkCoordinator::prepareStandard,
         )
     }
 
     private fun beginVerification(verificationType: VerificationType) {
         _currentVerificationType.value = verificationType
         _faceVerificationState.value = FaceVerificationState.Initializing
-    }
-
-    private suspend fun startFaceVerificationWithDefaultCallback(
-        request: FaceVerificationRequest,
-    ) {
-        faceSdkCoordinator.prepareStandard(request)
     }
 
     fun consumeFaceSdkLaunchRequest(id: Long) = faceSdkCoordinator.consume(id)
@@ -226,42 +226,39 @@ class IdentificationViewModel @Inject constructor(
         clearFaceVerificationState()
     }
 
-    fun setServicePersonVerified() { _identificationState.value = IdentificationState.SERVICE_VERIFIED }
+    fun setServicePersonVerified() {
+        verifiedStaff = userSessionRepository.sessionSnapshot.value.photoAccount() ?: return
+        _identificationState.value = IdentificationState.SERVICE_VERIFIED
+    }
 
-    fun setElderVerified() { _identificationState.value = IdentificationState.ELDER_VERIFIED }
+    private fun staffIsCurrent() =
+        verifiedStaff != null && verifiedStaff == userSessionRepository.sessionSnapshot.value.photoAccount()
+
+    fun setElderVerified() {
+        if (staffIsCurrent()) _identificationState.value = IdentificationState.ELDER_VERIFIED
+    }
+
+    fun canSelectService() = staffIsCurrent() && identificationState.value == IdentificationState.ELDER_VERIFIED
 
     fun updateFaceVerificationStatus(orderKey: OrderKey, verified: Boolean) = viewModelScope.launch {
         unifiedOrderRepository.updateFaceVerification(orderKey, verified)
     }
 
-    fun processElderPhoto(photoUri: Uri, orderKey: OrderKey, onSuccess: () -> Unit = {}) {
-        launchElderPhotoUploadWithBindings(
-            scope = viewModelScope,
-            uploadElderPhotoUseCase = uploadElderPhotoUseCase,
-            photoUri = photoUri,
-            orderId = orderKey.orderId,
-            photoUploadState = _photoUploadState,
-            showToast = ::showShortMessage,
-            onElderVerified = ::setElderVerified,
-            onSuccess = onSuccess,
-            textResolver = textResolver,
-        )
+    suspend fun resumeElderPhoto(order: OrderKey, retryRejected: Boolean = false): Boolean {
+        // True means the tap was handled and must not open a new camera.
+        if (!staffIsCurrent()) return true
+        return elderPhotos.resume(order, retryRejected)
     }
 
-    suspend fun generateWatermarkData(address: String, orderKey: OrderKey): WatermarkData =
-        generateIdentificationWatermarkData(
-            address = address,
-            orderKey = orderKey,
-            orderDetailRepository = unifiedOrderRepository,
-            resolveCurrentUser = ::getCurrentUser,
-            unknownElderName = textResolver.text(R.string.identification_watermark_unknown_elder),
-            unknownCaregiverName = textResolver.text(
-                R.string.identification_watermark_unknown_caregiver,
-            ),
-            watermarkTitle = textResolver.text(R.string.identification_watermark_elder_photo),
-        )
+    fun canNavigateWithPhoto(result: PhotoUploadState.Success) = canSelectService() && elderPhotos.canNavigate(result)
+    fun acknowledgePhotoNavigation(result: PhotoUploadState.Success) = elderPhotos.acknowledgeNavigation(result)
 
-    fun resetPhotoUploadState() { _photoUploadState.value = PhotoUploadState.Initial }
+    suspend fun elderCameraRequest(order: OrderKey) = if (!staffIsCurrent()) null else
+        elderPhotoCameraRequest(order, unifiedOrderRepository, userSessionRepository, textResolver).takeIf { staffIsCurrent() }.also {
+            if (it == null) showShortMessage(textResolver.text(R.string.identification_retry_later))
+        }
+
+    fun resetPhotoUploadState() = elderPhotos.reset()
 
     fun handleFaceCaptureResult(imagePath: String) {
         launchFaceCaptureResultHandling(

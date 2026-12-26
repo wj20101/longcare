@@ -1,5 +1,9 @@
 package com.ytone.longcare.features.serviceorders.ui
 
+import com.ytone.longcare.model.isPendingCareState
+import com.ytone.longcare.model.OrderKey
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import com.ytone.longcare.core.ui.R as CoreUiR
 
 import androidx.compose.foundation.background
@@ -45,8 +49,10 @@ internal fun ServiceOrdersListScreenLayout(
     emptySubtitle: String,
     filteredOrders: List<TodayServiceOrderModel>,
     showDisabilityLevel: Boolean,
-    actions: ServiceOrdersListActions
+    actions: ServiceOrdersListActions,
+    resolveOrder: suspend (Long, Int) -> OrderKey?,
 ) {
+    val scope = rememberCoroutineScope()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -82,14 +88,20 @@ internal fun ServiceOrdersListScreenLayout(
                             order = order,
                             showDisabilityLevel = showDisabilityLevel,
                             onClick = singleClick {
-                                handleOrderNavigation(
-                                    state = order.state,
-                                    orderId = order.orderId,
-                                    planId = 0,
-                                    onNavigateToNursingExecution = actions.onNavigateToNursingExecution,
-                                    onNavigateToService = actions.onNavigateToService,
-                                    onNotStartedState = {}
-                                )
+                                scope.launch {
+                                    val key = if (order.state.isPendingCareState()) {
+                                        resolveOrder(order.orderId, order.planId) ?: return@launch
+                                    } else {
+                                        OrderKey(order.orderId, order.planId)
+                                    }
+                                    handleOrderNavigation(
+                                        state = order.state,
+                                        orderId = key.orderId,
+                                        planId = key.planId,
+                                        onNavigateToNursingExecution = actions.onNavigateToNursingExecution,
+                                        onNavigateToService = actions.onNavigateToService,
+                                    )
+                                }
                             }
                         )
                     }

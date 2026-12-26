@@ -1,5 +1,8 @@
 package com.ytone.longcare.features.nfc.vm
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+
 import android.os.SystemClock
 import com.ytone.longcare.common.event.AppEvent
 import com.ytone.longcare.common.event.AppEventBus
@@ -54,7 +57,7 @@ class NfcBindingLocationSessionTest {
         locationTime = System.currentTimeMillis(), receivedAt = System.currentTimeMillis(), receivedElapsedRealtime = 1_000)
     private val fresh = sample.copy(latitude = 31.001, longitude = 121.001)
     private val orderDelegate = NfcOrderWorkflowDelegate(facade, text, mockk(relaxed = true), orders,
-        details, mockk(relaxed = true), mockk(relaxed = true), state, messages)
+        details, mockk(relaxed = true), mockk(relaxed = true), state, messages, CoroutineScope(Dispatchers.Unconfined))
 
     @Before fun setup() {
         mockkStatic(SystemClock::class)

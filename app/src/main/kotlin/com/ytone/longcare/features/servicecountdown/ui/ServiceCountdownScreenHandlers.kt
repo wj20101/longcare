@@ -137,20 +137,20 @@ internal fun openCountdownPermissionSettings(
 
 internal fun handleServiceCountdownBottomAction(
     countdownState: ServiceCountdownState,
-    validatePhotosUploaded: () -> Boolean,
+    photoOwner: String?,
     photoRequiredMessage: String,
-    onShowToast: (String) -> Unit,
-    onRequireConfirm: () -> Unit,
-    onEndServiceDirectly: () -> Unit
+    onPhotosRequired: (String) -> Unit,
+    onRequireConfirm: (String) -> Unit,
+    onEndServiceDirectly: (String) -> Unit
 ) {
-    if (!validatePhotosUploaded()) {
-        onShowToast(photoRequiredMessage)
+    if (photoOwner == null) {
+        onPhotosRequired(photoRequiredMessage)
         return
     }
 
     if (countdownState == ServiceCountdownState.RUNNING) {
-        onRequireConfirm()
+        onRequireConfirm(photoOwner)
     } else {
-        onEndServiceDirectly()
+        onEndServiceDirectly(photoOwner)
     }
 }

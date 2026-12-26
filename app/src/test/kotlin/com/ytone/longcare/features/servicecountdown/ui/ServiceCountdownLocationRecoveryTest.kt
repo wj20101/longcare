@@ -164,7 +164,7 @@ class ServiceCountdownLocationRecoveryTest {
         every { countdown.synchronizeCountdownSession(any(), any()) } returns CompletableDeferred(true)
         val details = mockk<SharedOrderDetailViewModel>(relaxed = true)
         every { details.getCachedOrderInfo(any()) } returns null
-        val actions = ServiceCountdownActions({}, { _, _, _ -> }, {}, MutableStateFlow(null), {})
+        val actions = ServiceCountdownActions({}, { _, _, _, _ -> }, {})
         val content: @Composable () -> Unit = {
             LongCareTheme {
                 ServiceCountdownScreen(actions, order, emptyList(), details, countdown, location)
