@@ -81,9 +81,21 @@ esac
                 self.assertNotIn("core/data/", calls)
                 self.assertNotIn("feature/photoupload/", calls)
 
-    def test_ci_runs_both_alarms_after_other_classes(self):
+    def test_ci_uses_a_separate_emulator_and_report_for_alarms(self):
         workflow = (ROOT / ".github/workflows/android-ci.yml").read_text()
-        self.assertIn("SMOKE_RUN_REAL_ALARMS: 'true'", workflow)
+        self.assertIn('needs.select-checks.outputs.alarm_test_class && \'["smoke","alarms"]\' || \'["smoke"]\'', workflow)
+        self.assertIn("matrix.suite == 'alarms' && needs.select-checks.outputs.alarm_test_class", workflow)
+        self.assertIn("SMOKE_RUN_REAL_ALARMS: ${{ matrix.suite == 'alarms' }}", workflow)
+        self.assertIn("instrumentation-${{ matrix.suite }}-reports", workflow)
+        result, calls = self.run_smoke(completed("lock_screen") + completed("home"), classes=ALARM,
+                                       SMOKE_REQUIRE_ALL_TESTS="true")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(1, calls.count(ALARM))
+        self.assertNotIn(OTHER, calls)
+        self.assertNotIn("core/data/", calls)
+        self.assertNotIn("feature/photoupload/", calls)
+
+    def test_combined_local_runs_both_alarms_after_other_classes(self):
         result, calls = self.run_smoke(completed("lock_screen") + completed("home"))
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(1, calls.count("runRealAlarm true"))

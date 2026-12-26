@@ -73,7 +73,9 @@ bash scripts/quality/verify_validation_app_isolation.sh .
 
 机型设置往返可单独执行 `DeviceCompatibilitySettingsNavigationTest`：从真实弹窗打开系统设置，通过系统返回验证刷新，不修改开关；不支持的厂商项会跳过。`ServiceCountdownRealSettingsTest` 仅供 API 34+ 模拟器显式验证，须传 `-e runRealSettings true` 并逐方法执行，预先满足实际定位、通知及提醒渠道条件，分别准备精确闹钟或全屏提醒缺失状态。外部执行器必须先备份 package/UID app-op，并在 finally 中恢复；精确闹钟撤权可能结束应用进程，不能在尚未退出的 instrumentation 内恢复。普通 CI 不运行该设置页测试。
 
-`ServiceCountdownBackgroundInitializationTest` 在服务、倒计时、闹钟页面、定位相关改动及全量设备冒烟时运行。Android CI 在一次性模拟器上设置 `SMOKE_RUN_REAL_ALARMS=true`，将该类排在其他测试之后，再授予通知、精确闹钟和全屏提醒权限。测试使用临时离线会话，不调用登录或护理接口。退到桌面和锁屏两个场景均须实际响铃，约 30 秒后自动停声并保留可操作通知。锁屏时还须自动打开原订单的提醒页。执行器分别核验两个场景的 `automatic_timeout_verified` 状态，跳过或缺少任一场景均阻断 CI。原始输出保存在 `instrumentation-smoke-reports` 中。
+`ServiceCountdownBackgroundInitializationTest` 在服务、倒计时、闹钟页面、定位相关改动及全量设备冒烟时运行。选中时，`instrumentation-alarms` 使用独立的 API 36 模拟器与 `instrumentation-smoke` 并行执行，避免复用其他测试的锁屏、通知和应用状态。只有闹钟作业设置 `SMOKE_RUN_REAL_ALARMS=true` 并授予通知、精确闹钟和全屏提醒权限。两个作业分别上传 `instrumentation-alarms-reports` 和 `instrumentation-smoke-reports`，任一失败均阻断 CI。
+
+真实闹钟测试使用临时离线会话，不调用登录或护理接口。退到桌面和锁屏两个场景均须实际响铃，约 30 秒后自动停声并保留可操作通知。锁屏时还须自动打开原订单的提醒页。执行器分别核验两个场景的 `automatic_timeout_verified` 状态，跳过或缺少任一场景均阻断 CI。
 
 本地默认只检查首次排程与生命周期。单独验证真实闹钟时，向 instrumentation 传 `-e runRealAlarm true`，空白设备还需 `-e initializeEmptyDevice true`。测试拒绝覆盖现有排程、提醒或定位恢复记录，需要可用的提醒权限和非静音闹钟音量。安全锁屏恢复时可能需人工解锁。CI 的自动授权仅用于专用模拟器，不能代替厂商真机的外放及锁屏验收。
 
